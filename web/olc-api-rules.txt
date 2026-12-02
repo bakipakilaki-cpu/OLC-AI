@@ -1,0 +1,149 @@
+====================================================================
+OLC AI — DEVELOPER API & INTEGRATION RULES (v1.0)
+====================================================================
+Use this file as context for any AI assistant or developer integrating
+OLC AI into a website, backend, or application.
+
+1. BASE URL & ENDPOINTS
+--------------------------------------------------------------------
+Local Desktop / Bridge Server:
+  http://127.0.0.1:47820
+
+Primary OpenAI-Compatible Chat Endpoint:
+  POST /v1/chat/completions
+  (Alias: POST /api/v1/chat)
+
+Health & Available Models:
+  GET /api/health
+
+2. AUTHENTICATION
+--------------------------------------------------------------------
+Pass your OLC API key (`olc_live_...`) in one of the following ways:
+  - Header: Authorization: Bearer olc_live_YOUR_KEY_HERE
+  - Header: X-API-Key: olc_live_YOUR_KEY_HERE
+  - JSON body: { "apiKey": "olc_live_YOUR_KEY_HERE", ... }
+
+3. CREDITS, LIMITS & ADMIN RULES
+--------------------------------------------------------------------
+- Regular Users:
+  * Can create up to 5 API keys.
+  * Start with 100 credits.
+  * Each API request consumes 1 credit.
+  * The API NEVER stops or rate-limits by daily subscription tiers;
+    it only stops with HTTP 402 if the key owner's credit balance
+    reaches 0.
+  * Users can redeem 11-character credit codes in Account Settings
+    (Desktop or Web) to add credits.
+
+- Admin (bakipakilaki@gmail.com):
+  * Unlimited credits (credits never run out).
+  * Unlimited API keys (no 5-key limit).
+  * Can generate custom credit codes for any amount of credits.
+  * Can add credits directly to any user email.
+
+4. AVAILABLE OLC MODEL IDs
+--------------------------------------------------------------------
+- all                 (uses the key's default or olc-smart-standard)
+- olc-auto            (fast auto-routing)
+- olc-smart-standard  (balanced general intelligence)
+- olc-smart-high      (deep reasoning & complex tasks)
+- olc-codex-standard  (coding & debugging)
+- olc-codex-high      (advanced code generation & architecture)
+- olc-fast-standard   (ultra-low latency responses)
+- olc-fast-high       (fast + higher capability)
+- olc-ultra-standard  (high-capacity general model)
+- olc-ultra-high      (maximum reasoning)
+
+Note: Every model includes automatic multi-provider fallback so your
+app stays online even if a single upstream engine is busy.
+
+5. REQUEST FORMAT (POST /v1/chat/completions)
+--------------------------------------------------------------------
+Headers:
+  Content-Type: application/json
+  Authorization: Bearer olc_live_YOUR_KEY_HERE
+
+Body (JSON):
+{
+  "model": "olc-smart-standard",
+  "mode": "chat",
+  "language": "English",
+  "messages": [
+    { "role": "system", "content": "You are a helpful assistant." },
+    { "role": "user", "content": "Hello! Build me a hero section." }
+  ]
+}
+
+Optional fields:
+  - "prompt": string (shorthand if "messages" array is omitted)
+  - "mode": "chat" | "code" (default: "chat")
+  - "language": string (e.g. "English", "Serbian", etc.)
+
+6. RESPONSE FORMAT (HTTP 200)
+--------------------------------------------------------------------
+{
+  "ok": true,
+  "id": "chatcmpl_...",
+  "object": "chat.completion",
+  "created": 1764700000,
+  "model": "olc-smart-standard",
+  "text": "Assistant reply text...",
+  "modelDisplay": "OLC Smart · Standard",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Assistant reply text..."
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "olc": {
+    "creditsRemaining": 99
+  }
+}
+
+Error Codes:
+  - 401: Missing or invalid API key
+  - 402: Out of credits (0 remaining)
+  - 500: Server or upstream error
+
+7. CODE EXAMPLES
+--------------------------------------------------------------------
+[cURL]
+curl -X POST http://127.0.0.1:47820/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer olc_live_YOUR_KEY_HERE" \
+  -d '{
+    "model": "olc-smart-standard",
+    "messages": [{"role": "user", "content": "Hello OLC!"}]
+  }'
+
+[JavaScript / Website Fetch]
+const res = await fetch('http://127.0.0.1:47820/v1/chat/completions', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer olc_live_YOUR_KEY_HERE'
+  },
+  body: JSON.stringify({
+    model: 'olc-codex-standard',
+    messages: [{ role: 'user', content: 'Write a clean landing page.' }]
+  })
+});
+const data = await res.json();
+console.log(data.choices[0].message.content);
+
+[Python]
+import requests
+r = requests.post(
+    'http://127.0.0.1:47820/v1/chat/completions',
+    headers={'Authorization': 'Bearer olc_live_YOUR_KEY_HERE'},
+    json={
+        'model': 'olc-smart-standard',
+        'messages': [{'role': 'user', 'content': 'Hello OLC!'}]
+    }
+)
+print(r.json()['choices'][0]['message']['content'])
+====================================================================
