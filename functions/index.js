@@ -42,7 +42,7 @@ exports.olcChatProxy = onRequest({ cors: true, secrets: ['GROQ_API_KEY', 'GEMINI
     if (modelId === 'olc-codex-standard' || modelId === 'olc-codex') {
       const orKey = process.env.OPENROUTER_API_KEY;
       if (!orKey) return res.status(500).set(CORS_HEADERS).json({ ok: false, error: 'Server OPENROUTER_API_KEY not configured' });
-      for (const orModel of ['google/gemma-4-31b-it:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter/free']) {
+      for (const orModel of ['qwen/qwen3-coder:free', 'meta-llama/llama-3.3-70b-instruct:free', 'openrouter/free']) {
         const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${orKey}`, 'HTTP-Referer': 'https://olcai.web.app', 'X-Title': 'OLC Web' },
@@ -76,8 +76,8 @@ exports.olcChatProxy = onRequest({ cors: true, secrets: ['GROQ_API_KEY', 'GEMINI
     if (!gemKey) return res.status(500).set(CORS_HEADERS).json({ ok: false, error: 'Server GEMINI_API_KEY not configured' });
     const isHigh = modelId === 'olc-smart-high';
     const models = isHigh
-      ? ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3-flash-preview']
-      : ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite'];
+      ? ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash']
+      : ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'];
 
     const contents = messages.map((m) => ({
       role: m.role === 'assistant' ? 'model' : 'user',

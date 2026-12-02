@@ -648,46 +648,44 @@
     } else if (modelId === 'olc-fast' || modelId === 'olc-fast-low' || modelId === 'olc-fast-standard' || modelId === 'olc-fast-high') {
       const fastDisp = modelId === 'olc-fast-low' ? 'OLC Fast · Low' : (modelId === 'olc-fast-high' ? 'OLC Fast · High' : 'OLC Fast · Standard');
       attempts = [
-        { model: 'gemini-3.5-flash-lite', display: fastDisp, switchedToFast: false },
         { model: 'gemini-2.5-flash-lite', display: fastDisp, switchedToFast: false },
-        { model: 'gemini-3.8-flash', display: fastDisp, switchedToFast: false }
+        { model: 'gemini-2.0-flash-lite', display: fastDisp, switchedToFast: false },
+        { model: 'gemini-2.5-flash', display: fastDisp, switchedToFast: false }
       ];
     } else if (modelId === 'olc-ultra-high') {
       attempts = [
-        { model: 'gemini-4-hydrogen', display: 'OLC Ultra · High', switchedToFast: false },
-        { model: 'gemini-3.8-flash', display: 'OLC Ultra · High', switchedToFast: false },
-        { model: 'gemini-2.5-flash', display: 'OLC Ultra · High', switchedToFast: false }
+        { model: 'gemini-2.5-flash', display: 'OLC Ultra · High', switchedToFast: false },
+        { model: 'gemini-2.5-pro', display: 'OLC Ultra · High', switchedToFast: false },
+        { model: 'gemini-2.0-flash', display: 'OLC Ultra · High', switchedToFast: false }
       ];
     } else if (modelId === 'olc-ultra-standard') {
       attempts = [
-        { model: 'gemini-3.8-flash', display: 'OLC Ultra · Standard', switchedToFast: false },
         { model: 'gemini-2.5-flash', display: 'OLC Ultra · Standard', switchedToFast: false },
-        { model: 'gemini-3.5-flash-lite', display: 'OLC Ultra · Standard', switchedToFast: false }
+        { model: 'gemini-2.0-flash', display: 'OLC Ultra · Standard', switchedToFast: false },
+        { model: 'gemini-2.5-flash-lite', display: 'OLC Ultra · Standard', switchedToFast: false }
       ];
     } else if (modelId === 'olc-codex-high') {
       attempts = [
-        { model: 'gemini-4-hydrogen', display: 'OLC Codex · High', switchedToFast: false },
-        { model: 'gemini-3.8-flash', display: 'OLC Codex · High', switchedToFast: false },
-        { model: 'gemini-2.5-flash', display: 'OLC Codex · High', switchedToFast: false }
+        { model: 'gemini-2.5-flash', display: 'OLC Codex · High', switchedToFast: false },
+        { model: 'gemini-2.5-pro', display: 'OLC Codex · High', switchedToFast: false },
+        { model: 'gemini-2.0-flash', display: 'OLC Codex · High', switchedToFast: false }
       ];
     } else if (modelId === 'olc-codex-standard' || modelId === 'olc-codex') {
       attempts = [
-        { model: 'gemini-3.8-flash', display: 'OLC Codex · Standard', switchedToFast: false },
         { model: 'gemini-2.5-flash', display: 'OLC Codex · Standard', switchedToFast: false },
-        { model: 'gemini-3.5-flash-lite', display: 'OLC Codex · Standard', switchedToFast: false }
+        { model: 'gemini-2.0-flash', display: 'OLC Codex · Standard', switchedToFast: false },
+        { model: 'gemini-2.5-flash-lite', display: 'OLC Codex · Standard', switchedToFast: false }
       ];
     } else if (modelId === 'olc-smart-high') {
       attempts = [
-        { model: 'gemini-4-hydrogen', display: 'OLC Smart · High', switchedToFast: false },
-        { model: 'gemini-3.8-flash', display: 'OLC Smart · High', switchedToFast: false },
-        { model: 'gemini-3.5-flash-lite', display: 'OLC Fast 1.0.0', switchedToFast: true },
+        { model: 'gemini-2.5-flash', display: 'OLC Smart · High', switchedToFast: false },
+        { model: 'gemini-2.5-pro', display: 'OLC Smart · High', switchedToFast: false },
         { model: 'gemini-2.5-flash-lite', display: 'OLC Fast 1.0.0', switchedToFast: true }
       ];
     } else {
       attempts = [
-        { model: 'gemini-3.8-flash', display: 'OLC Smart · Standard', switchedToFast: false },
         { model: 'gemini-2.5-flash', display: 'OLC Smart · Standard', switchedToFast: false },
-        { model: 'gemini-3.5-flash-lite', display: 'OLC Fast 1.0.0', switchedToFast: true },
+        { model: 'gemini-2.0-flash', display: 'OLC Smart · Standard', switchedToFast: false },
         { model: 'gemini-2.5-flash-lite', display: 'OLC Fast 1.0.0', switchedToFast: true }
       ];
     }
@@ -857,7 +855,7 @@
     if (modelId === 'olc-codex-standard' || modelId === 'olc-codex') {
       const orKey = localStorage.getItem('olc_byok_openrouter') || '';
       if (orKey) {
-        for (const orModel of ['google/gemma-4-31b-it:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter/free']) {
+        for (const orModel of ['qwen/qwen3-coder:free', 'meta-llama/llama-3.3-70b-instruct:free', 'openrouter/free']) {
           const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${orKey}`, 'HTTP-Referer': 'https://olcai.web.app', 'X-Title': 'OLC Web' },
@@ -911,8 +909,8 @@
       const models = modelId === 'olc-auto'
         ? ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-2.5-flash']
         : (isHigh
-          ? ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.8-flash']
-          : ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite']);
+          ? ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash']
+          : ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite']);
 
       let lastErr = 'Smart engine error';
       for (const model of models) {
@@ -2973,6 +2971,53 @@
       await loadUserChatsAndMemory();
       await processPendingRedeem();
     }
+    // Surprise Feature: Spotlight Command Palette (Cmd/Ctrl + K)
+    const cmdOverlay = document.createElement('div');
+    cmdOverlay.id = 'webCommandPalette';
+    cmdOverlay.className = 'modal-backdrop hidden';
+    cmdOverlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);display:grid;place-items:center;z-index:9999;';
+    cmdOverlay.innerHTML = `
+      <div style="width:min(520px,92vw);background:var(--card,#1b1d22);border:1px solid var(--border,#2e313a);border-radius:14px;padding:12px;">
+        <input type="text" id="webCmdPalInput" placeholder="Jump to tab, model, or theme (Cmd/Ctrl + K)..." style="width:100%;background:var(--bg,#121317);border:1px solid var(--border,#2e313a);border-radius:10px;padding:10px 12px;color:var(--text,#f4f4f5);font-size:13.5px;" />
+        <div id="webCmdPalList" style="margin-top:8px;display:flex;flex-direction:column;gap:4px;max-height:260px;overflow-y:auto;"></div>
+      </div>
+    `;
+    document.body.appendChild(cmdOverlay);
+    const WEB_PALETTE = [
+      { label: 'New Chat', run: () => document.getElementById('newChatBtn')?.click() },
+      { label: 'Open Downloads & Plans', run: () => switchTab('downloads') },
+      { label: 'Open Account & API Keys', run: () => switchTab('account') },
+      { label: 'Open Remote Laptop Control', run: () => switchTab('remote') },
+      { label: 'Export Chat as olc.md', run: () => document.getElementById('webExportMdBtn')?.click() },
+      { label: 'Switch Model: OLC Smart · High', run: () => { const s = document.getElementById('wsModelSelect'); if (s) s.value = 'olc-smart-high'; } },
+      { label: 'Switch Model: OLC Ultra · High', run: () => { const s = document.getElementById('wsModelSelect'); if (s) s.value = 'olc-ultra-high'; } },
+      { label: 'Switch Model: OLC Codex · High', run: () => { const s = document.getElementById('wsModelSelect'); if (s) s.value = 'olc-codex-high'; } },
+      { label: 'Theme: AMOLED Black', run: () => { document.documentElement.setAttribute('data-theme', 'amoled'); localStorage.setItem('olc_theme', 'amoled'); } },
+      { label: 'Theme: Light', run: () => { document.documentElement.setAttribute('data-theme', 'light'); localStorage.setItem('olc_theme', 'light'); } }
+    ];
+    const renderWebPal = (q = '') => {
+      const list = document.getElementById('webCmdPalList');
+      if (!list) return;
+      const matched = WEB_PALETTE.filter((a) => a.label.toLowerCase().includes(q.trim().toLowerCase()));
+      list.innerHTML = matched.map((a) => `<button type="button" class="btn-secondary web-pal-item" data-i="${WEB_PALETTE.indexOf(a)}" style="text-align:left;padding:8px 12px;font-size:13px;">${a.label}</button>`).join('');
+      list.querySelectorAll('.web-pal-item').forEach((b) => {
+        b.onclick = () => { cmdOverlay.classList.add('hidden'); WEB_PALETTE[Number(b.dataset.i)]?.run(); };
+      });
+    };
+    window.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        cmdOverlay.classList.toggle('hidden');
+        if (!cmdOverlay.classList.contains('hidden')) {
+          const inp = document.getElementById('webCmdPalInput');
+          if (inp) { inp.value = ''; renderWebPal(''); inp.focus(); }
+        }
+      } else if (e.key === 'Escape' && !cmdOverlay.classList.contains('hidden')) {
+        cmdOverlay.classList.add('hidden');
+      }
+    });
+    cmdOverlay.addEventListener('click', (e) => { if (e.target === cmdOverlay) cmdOverlay.classList.add('hidden'); });
+    document.getElementById('webCmdPalInput')?.addEventListener('input', (e) => renderWebPal(e.target.value));
   }
 
   bootApp();
