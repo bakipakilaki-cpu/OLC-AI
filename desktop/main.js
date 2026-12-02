@@ -298,6 +298,70 @@ ipcMain.handle('olc:extensions-search-openvsx', async (_e, query) => {
   }
 });
 
+ipcMain.handle('olc:extensions-import-local', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openFile', 'openDirectory'],
+    filters: [{ name: 'VS Code / Antigravity Extension', extensions: ['vsix', 'json'] }],
+    title: 'Import VSIX or Extension Folder'
+  });
+  if (res.canceled || !res.filePaths.length) return { canceled: true };
+  const target = res.filePaths[0];
+  const stat = fs.statSync(target);
+  const baseName = path.basename(target).replace(/\.(vsix|json)$/i, '');
+  let ext = {
+    id: `local.${baseName.toLowerCase().replace(/[^a-z0-9.-]/g, '-')}`,
+    name: baseName,
+    author: 'Local',
+    version: '1.0.0',
+    description: `Imported from ${path.basename(target)}`,
+    source: 'local',
+    enabled: true,
+    prompt: `Follow ${baseName} extension conventions and tooling.`
+  };
+  if (stat.isDirectory()) {
+    const pkgPath = path.join(target, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+        ext = {
+          id: `${pkg.publisher || 'local'}.${pkg.name || baseName}`,
+          name: pkg.displayName || pkg.name || baseName,
+          author: pkg.publisher || 'Local',
+          version: pkg.version || '1.0.0',
+          description: pkg.description || ext.description,
+          source: 'local',
+          enabled: true,
+          prompt: `Follow ${pkg.displayName || pkg.name || baseName} extension conventions.`
+        };
+      } catch (_) {}
+    }
+  }
+  return { ok: true, extension: ext };
+});
+
+ipcMain.handle('olc:gemini-detect-account', async () => {
+  const os = require('os');
+  const home = os.homedir();
+  const oauthPath = path.join(home, '.gemini', 'oauth_creds.json');
+  const accountsPath = path.join(home, '.gemini', 'google_accounts.json');
+  let email = null;
+  if (fs.existsSync(accountsPath)) {
+    try {
+      const acc = JSON.parse(fs.readFileSync(accountsPath, 'utf8'));
+      email = acc?.active || null;
+    } catch (_) {}
+  }
+  if (fs.existsSync(oauthPath)) {
+    try {
+      const creds = JSON.parse(fs.readFileSync(oauthPath, 'utf8'));
+      if (creds?.access_token) {
+        return { ok: true, found: true, source: 'Gemini CLI / Antigravity', email, token: creds.access_token };
+      }
+    } catch (_) {}
+  }
+  return { ok: true, found: false, email };
+});
+
 ipcMain.handle('olc:run-prompt', async (_e, payload) => {
   try {
     const resp = await fetch('http://127.0.0.1:47820/api/chat', {

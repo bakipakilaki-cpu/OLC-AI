@@ -468,7 +468,12 @@ function buildSystemPrompt(mode, screenSize, cwd, source, memoryNotes = [], rece
       '- {"type":"gmail_list","query":"","maxResults":10}',
       '- {"type":"gmail_read","id":"MESSAGE_ID"}',
       '- {"type":"gmail_send","to":"recipient@example.com","subject":"Subject","body":"Email body text"}',
-      'Always use gmail_list / gmail_read / gmail_send when the user asks about their emails, inbox, or sending an email.'
+      '- {"type":"gmail_reply","id":"MESSAGE_ID","body":"Reply body text"}',
+      '- {"type":"gmail_trash","id":"MESSAGE_ID"}',
+      '- {"type":"gmail_mark_read","id":"MESSAGE_ID"}',
+      '- {"type":"gmail_mark_unread","id":"MESSAGE_ID"}',
+      '- {"type":"gmail_star","id":"MESSAGE_ID","starred":true}',
+      'Always use gmail_list / gmail_read / gmail_send / gmail_reply / gmail_trash / gmail_mark_read / gmail_star when the user asks about their emails, inbox, replying, organizing, or sending an email.'
     );
   }
 
@@ -794,12 +799,18 @@ async function callGemini({ tier, messages, mode, screenSize, cwd, source, memor
       maxOutputTokens: isHigh ? 4096 : 4096
     };
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+    const isOAuth = String(key).startsWith('ya29.');
+    const url = isOAuth
+      ? `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
+      : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
+    const headers = isOAuth
+      ? { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }
+      : { 'Content-Type': 'application/json' };
     let resp;
     try {
       resp = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig }),
         signal: AbortSignal.timeout(8000)
       });
@@ -1416,10 +1427,15 @@ const server = http.createServer(async (req, res) => {
       ]);
       const gmailInstructions = gmailCreds
         ? [
-            `GMAIL CONNECTED (${gmailCreds.gmailEmail}): You can read, search, and send emails for the user using \`\`\`olc-actions\`\`\` JSON blocks:`,
+            `GMAIL CONNECTED (${gmailCreds.gmailEmail}): You can read, search, send, reply, trash, and organize emails for the user using \`\`\`olc-actions\`\`\` JSON blocks:`,
             `- {"type":"gmail_list","query":"","maxResults":10}`,
             `- {"type":"gmail_read","id":"MESSAGE_ID"}`,
-            `- {"type":"gmail_send","to":"recipient@example.com","subject":"Subject","body":"Email body text"}`
+            `- {"type":"gmail_send","to":"recipient@example.com","subject":"Subject","body":"Email body text"}`,
+            `- {"type":"gmail_reply","id":"MESSAGE_ID","body":"Reply text"}`,
+            `- {"type":"gmail_trash","id":"MESSAGE_ID"}`,
+            `- {"type":"gmail_mark_read","id":"MESSAGE_ID"}`,
+            `- {"type":"gmail_mark_unread","id":"MESSAGE_ID"}`,
+            `- {"type":"gmail_star","id":"MESSAGE_ID","starred":true}`
           ]
         : [];
       const memoryNotes = [...rawMemoryNotes, ...searchNotes, ...gmailInstructions];
@@ -1496,6 +1512,21 @@ const server = http.createServer(async (req, res) => {
             } else if (act.type === 'gmail_send') {
               await gmailHelper.sendEmail(gmailCreds, { to: act.to, subject: act.subject, body: act.body });
               out = { ok: true, action: 'gmail_send', to: act.to, subject: act.subject };
+            } else if (act.type === 'gmail_reply') {
+              await gmailHelper.replyEmail(gmailCreds, { messageId: act.id, body: act.body });
+              out = { ok: true, action: 'gmail_reply', id: act.id };
+            } else if (act.type === 'gmail_trash') {
+              await gmailHelper.trashEmail(gmailCreds, act.id);
+              out = { ok: true, action: 'gmail_trash', id: act.id };
+            } else if (act.type === 'gmail_mark_read') {
+              await gmailHelper.markEmail(gmailCreds, act.id, { read: true });
+              out = { ok: true, action: 'gmail_mark_read', id: act.id };
+            } else if (act.type === 'gmail_mark_unread') {
+              await gmailHelper.markEmail(gmailCreds, act.id, { read: false });
+              out = { ok: true, action: 'gmail_mark_unread', id: act.id };
+            } else if (act.type === 'gmail_star') {
+              await gmailHelper.markEmail(gmailCreds, act.id, { starred: act.starred !== false });
+              out = { ok: true, action: 'gmail_star', id: act.id };
             } else {
               out = await osControl.executeAction(act, { cwd });
             }
@@ -1509,7 +1540,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         const hasObservableOutput = stepResults.some(
-          (r) => !r.ok || r.action === 'read_file' || r.action === 'list_files' || r.action === 'search_files' || r.action === 'run_command' || r.action === 'edit_file' || r.action === 'gmail_list' || r.action === 'gmail_read' || r.action === 'gmail_send'
+          (r) => !r.ok || r.action === 'read_file' || r.action === 'list_files' || r.action === 'search_files' || r.action === 'run_command' || r.action === 'edit_file' || r.action?.startsWith('gmail_')
         );
         if (!hasObservableOutput) break;
 
@@ -1523,6 +1554,15 @@ const server = http.createServer(async (req, res) => {
           }
           if (r.action === 'gmail_send') {
             return `[gmail_send]: Email sent to ${r.to} (Subject: ${r.subject})`;
+          }
+          if (r.action === 'gmail_reply') {
+            return `[gmail_reply]: Replied to message ${r.id}`;
+          }
+          if (r.action === 'gmail_trash') {
+            return `[gmail_trash]: Moved message ${r.id} to Trash`;
+          }
+          if (r.action === 'gmail_mark_read' || r.action === 'gmail_mark_unread' || r.action === 'gmail_star') {
+            return `[${r.action}]: Updated message ${r.id}`;
           }
           if (r.action === 'read_file') return `[read_file ${r.path}]:\n${String(r.content || '').slice(0, 12000)}`;
           if (r.action === 'search_files') {
@@ -2233,6 +2273,33 @@ const server = http.createServer(async (req, res) => {
       if (!creds) return sendJson(res, 400, { ok: false, error: 'Gmail is not connected.' });
       const sent = await gmailHelper.sendEmail(creds, { to: body.to, subject: body.subject, body: body.body });
       return sendJson(res, 200, { ok: true, sent });
+    }
+
+    if (pathname === '/api/gmail/reply' && req.method === 'POST') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const creds = await getGmailCreds(email);
+      if (!creds) return sendJson(res, 400, { ok: false, error: 'Gmail is not connected.' });
+      const sent = await gmailHelper.replyEmail(creds, { messageId: body.id, body: body.body });
+      return sendJson(res, 200, { ok: true, sent });
+    }
+
+    if (pathname === '/api/gmail/trash' && req.method === 'POST') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const creds = await getGmailCreds(email);
+      if (!creds) return sendJson(res, 400, { ok: false, error: 'Gmail is not connected.' });
+      const out = await gmailHelper.trashEmail(creds, body.id);
+      return sendJson(res, 200, { ok: true, out });
+    }
+
+    if (pathname === '/api/gmail/mark' && req.method === 'POST') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const creds = await getGmailCreds(email);
+      if (!creds) return sendJson(res, 400, { ok: false, error: 'Gmail is not connected.' });
+      const out = await gmailHelper.markEmail(creds, body.id, { read: body.read, starred: body.starred });
+      return sendJson(res, 200, { ok: true, out });
     }
 
     if (pathname.startsWith('/downloads/') && req.method === 'GET') {

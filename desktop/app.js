@@ -1021,6 +1021,52 @@
           ? notes.map((n) => `<li>${String(n).replace(/</g, '&lt;')}</li>`).join('')
           : '<li class="muted-mem">No saved memory notes yet.</li>';
       }
+      const adminPanel = document.getElementById('dAdminPanel');
+      if (adminPanel) {
+        adminPanel.classList.toggle('hidden', !isUnlimited(state.user));
+      }
+      await loadDesktopApiKeys();
+    } catch (_) {}
+  }
+
+  async function loadDesktopApiKeys() {
+    if (!state.user?.email) return;
+    const listEl = document.getElementById('dApiKeysList');
+    const noteEl = document.getElementById('dKeysLimitNote');
+    if (!listEl) return;
+    try {
+      const res = await api('/api/keys/list', { email: state.user.email });
+      const keys = res.keys || [];
+      if (noteEl) {
+        noteEl.textContent = res.unlimited ? `${keys.length} / ∞ (Admin)` : `${keys.length} / ${res.limit || 5}`;
+      }
+      listEl.innerHTML = keys.length
+        ? keys.map((k) => `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;font-size:11.5px;">
+              <div style="min-width:0;">
+                <div style="font-weight:600;">${String(k.name || 'API Key').replace(/</g, '&lt;')} <small style="color:var(--muted);">(${k.model || 'all'})</small></div>
+                <div style="font-family:monospace;color:var(--muted);">${String(k.prefix || k.key?.slice(0, 14) + '...')} · ${k.usageCount || 0} calls</div>
+              </div>
+              <div style="display:flex;gap:4px;flex-shrink:0;">
+                <button type="button" class="btn-soft d-copy-key-btn" data-key="${String(k.key || '').replace(/"/g, '&quot;')}" style="padding:3px 7px;font-size:11px;">Copy</button>
+                <button type="button" class="btn-soft d-del-key-btn" data-id="${String(k.id || '').replace(/"/g, '&quot;')}" style="padding:3px 7px;font-size:11px;color:#fca5a5;">Del</button>
+              </div>
+            </div>
+          `).join('')
+        : '<div style="font-size:11.5px;color:var(--muted);">No API keys yet. Create one for your website!</div>';
+      listEl.querySelectorAll('.d-copy-key-btn').forEach((b) => {
+        b.onclick = async () => {
+          await navigator.clipboard?.writeText(b.dataset.key || '').catch(() => {});
+          b.textContent = 'Copied!';
+          setTimeout(() => { b.textContent = 'Copy'; }, 1400);
+        };
+      });
+      listEl.querySelectorAll('.d-del-key-btn').forEach((b) => {
+        b.onclick = async () => {
+          await api('/api/keys/delete', { email: state.user.email, keyId: b.dataset.id });
+          loadDesktopApiKeys();
+        };
+      });
     } catch (_) {}
   }
 
@@ -1574,6 +1620,80 @@
       if (st) st.textContent = val ? 'Saved Gemini Account Key!' : 'Cleared Gemini key (using default OLC engine).';
     });
 
+    document.getElementById('dDetectGeminiBtn')?.addEventListener('click', async () => {
+      const st = document.getElementById('dGeminiKeyStatus');
+      if (!window.olcDesktop?.geminiDetectAccount) return;
+      if (st) st.textContent = 'Detecting local Antigravity / Gemini CLI account...';
+      try {
+        const res = await window.olcDesktop.geminiDetectAccount();
+        if (res?.found && res.token) {
+          localStorage.setItem('olc_desktop_gemini_key', res.token);
+          const inp = document.getElementById('dGeminiKeyInput');
+          if (inp) inp.value = res.token;
+          if (st) st.textContent = `Linked ${res.source}${res.email ? ` (${res.email})` : ''}!`;
+        } else {
+          if (st) st.textContent = 'No local Gemini CLI / Antigravity OAuth session found. Paste an AIza... key from aistudio.google.com.';
+        }
+      } catch (err) {
+        if (st) st.textContent = err.message;
+      }
+    });
+
+    document.getElementById('dCreateKeyBtn')?.addEventListener('click', async () => {
+      if (!state.user?.email) return;
+      const name = (document.getElementById('dCreateKeyName')?.value || '').trim() || 'Website API Key';
+      const model = document.getElementById('dCreateKeyModel')?.value || 'all';
+      const msgEl = document.getElementById('acctMsg');
+      try {
+        const res = await api('/api/keys/create', { email: state.user.email, name, model });
+        if (!res.ok) throw new Error(res.error || 'Could not create key');
+        document.getElementById('dCreateKeyName').value = '';
+        await navigator.clipboard?.writeText(res.apiKey?.key || '').catch(() => {});
+        if (msgEl) msgEl.textContent = `Created & copied key: ${res.apiKey?.prefix || ''}`;
+        loadDesktopApiKeys();
+      } catch (err) {
+        if (msgEl) msgEl.textContent = err.message;
+      }
+    });
+
+    document.getElementById('dAdminGenCodeBtn')?.addEventListener('click', async () => {
+      const creditsAmount = Math.max(1, Math.round(Number(document.getElementById('dAdminCreditsAmt')?.value || 1000)));
+      const outEl = document.getElementById('dAdminGenCodeOut');
+      const msgEl = document.getElementById('acctMsg');
+      try {
+        const res = await api('/api/codes/generate', {
+          adminEmail: state.user?.email,
+          type: 'credits',
+          creditsAmount
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not generate code');
+        const code = res.code?.code || res.code;
+        if (outEl) outEl.textContent = `${code} (+${creditsAmount})`;
+        await navigator.clipboard?.writeText(String(code)).catch(() => {});
+        if (msgEl) msgEl.textContent = `Generated & copied code ${code} for +${creditsAmount} credits!`;
+      } catch (err) {
+        if (msgEl) msgEl.textContent = err.message;
+      }
+    });
+
+    document.getElementById('dAdminAddBtn')?.addEventListener('click', async () => {
+      const targetEmail = (document.getElementById('dAdminAddEmail')?.value || '').trim().toLowerCase();
+      const amount = Math.max(1, Math.round(Number(document.getElementById('dAdminAddAmt')?.value || 500)));
+      const msgEl = document.getElementById('acctMsg');
+      if (!targetEmail) return;
+      try {
+        const res = await api('/api/admin/credits', {
+          adminEmail: state.user?.email,
+          targetEmail,
+          amount
+        });
+        if (!res.ok) throw new Error(res.error || 'Failed to add credits');
+        if (msgEl) msgEl.textContent = `Added +${amount} credits to ${targetEmail}!`;
+      } catch (err) {
+        if (msgEl) msgEl.textContent = err.message;
+      }
+    });
+
     document.getElementById('dRedeemBtn')?.addEventListener('click', async () => {
       const code = (document.getElementById('dRedeemCodeInput')?.value || '').trim().toUpperCase();
       const msgEl = document.getElementById('acctMsg');
@@ -1623,18 +1743,32 @@
       a.remove();
     });
 
-    document.getElementById('newFileInFolderBtn')?.addEventListener('click', async () => {
-      const fileName = window.prompt('New file name (e.g. olc.md, README.md, app.js):', 'olc.md');
-      if (!fileName || !fileName.trim()) return;
-      const cleanName = fileName.trim();
-      const res = await window.olcDesktop.writeFile(state.selectedFolder || null, cleanName, `# ${cleanName}\n\n`);
+    const newFileModal = document.getElementById('newFileModal');
+    const newFileNameInput = document.getElementById('newFileNameInput');
+    const newFileContentInput = document.getElementById('newFileContentInput');
+    document.getElementById('newFileInFolderBtn')?.addEventListener('click', () => {
+      if (newFileNameInput) newFileNameInput.value = 'olc.md';
+      if (newFileContentInput) newFileContentInput.value = '';
+      newFileModal?.classList.remove('hidden');
+      setTimeout(() => newFileNameInput?.focus(), 40);
+    });
+    document.getElementById('closeNewFileModal')?.addEventListener('click', () => newFileModal?.classList.add('hidden'));
+    document.getElementById('cancelNewFileBtn')?.addEventListener('click', () => newFileModal?.classList.add('hidden'));
+    document.getElementById('confirmNewFileBtn')?.addEventListener('click', async () => {
+      const cleanName = (newFileNameInput?.value || '').trim();
+      if (!cleanName) return;
+      const body = (newFileContentInput?.value || '') || `# ${cleanName}\n\n`;
+      const res = await window.olcDesktop.writeFile(state.selectedFolder || null, cleanName, body);
+      newFileModal?.classList.add('hidden');
       if (res?.ok) {
         refreshFolderUI();
         const chat = getActiveChat();
         chat.messages.push({ role: 'assistant', content: `Created \`${cleanName}\`${state.selectedFolder ? ` in \`${state.selectedFolder}\`` : ' in your Home folder'}.`, modelDisplay: 'OLC Files' });
         renderMessages();
       } else {
-        alert(res?.error || 'Could not create file.');
+        const chat = getActiveChat();
+        chat.messages.push({ role: 'assistant', content: `Could not create \`${cleanName}\`: ${res?.error || 'Unknown error'}`, modelDisplay: 'OLC Files' });
+        renderMessages();
       }
     });
 
@@ -1695,29 +1829,80 @@
         refBtn?.classList.add('hidden');
       }
     };
-    const loadGmailInbox = async () => {
+    let activeGmailId = null;
+    const loadGmailInbox = async (query = '') => {
       if (!state.user?.email) return;
       const listEl = document.getElementById('gmailInboxList');
       const msgEl = document.getElementById('gmailModalMsg');
+      const readerEl = document.getElementById('gmailReaderPanel');
       if (listEl) listEl.innerHTML = '<div style="font-size:12px;color:var(--muted);">Loading inbox...</div>';
       try {
-        const res = await api('/api/gmail/list', { email: state.user.email, maxResults: 10 });
+        const res = await api('/api/gmail/list', { email: state.user.email, query, maxResults: 12 });
         if (!res.ok) throw new Error(res.error || 'Failed to load inbox');
         const emails = res.emails || [];
         if (listEl) {
           listEl.innerHTML = emails.length
-            ? emails.map((m) => `<div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
+            ? emails.map((m) => `<div class="gmail-row" data-id="${String(m.id).replace(/"/g, '&quot;')}" style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;cursor:pointer;">
                 <div style="font-weight:600;">${String(m.subject || '(No Subject)').replace(/</g, '&lt;')}</div>
                 <div style="color:var(--muted);font-size:11px;">From: ${String(m.from || '').replace(/</g, '&lt;')}</div>
                 <div style="color:var(--muted);margin-top:3px;">${String(m.snippet || '').replace(/</g, '&lt;')}</div>
               </div>`).join('')
-            : '<div style="font-size:12px;color:var(--muted);">Inbox is empty.</div>';
+            : '<div style="font-size:12px;color:var(--muted);">No emails found.</div>';
+          listEl.querySelectorAll('.gmail-row').forEach((row) => {
+            row.onclick = async () => {
+              const id = row.dataset.id;
+              activeGmailId = id;
+              if (msgEl) msgEl.textContent = 'Opening email...';
+              try {
+                const r = await api('/api/gmail/read', { email: state.user.email, id });
+                if (!r.ok) throw new Error(r.error || 'Failed to read email');
+                const m = r.message || {};
+                document.getElementById('gmailReadSubject').textContent = m.subject || '(No Subject)';
+                document.getElementById('gmailReadMeta').textContent = `From: ${m.from || ''} · ${m.date || ''}`;
+                document.getElementById('gmailReadBody').textContent = m.body || '';
+                readerEl?.classList.remove('hidden');
+                if (msgEl) msgEl.textContent = '';
+              } catch (err) {
+                if (msgEl) msgEl.textContent = err.message;
+              }
+            };
+          });
         }
       } catch (err) {
         if (msgEl) msgEl.textContent = err.message;
         if (listEl) listEl.innerHTML = '';
       }
     };
+    document.getElementById('gmailSearchBtn')?.addEventListener('click', () => {
+      loadGmailInbox((document.getElementById('gmailSearchInput')?.value || '').trim());
+    });
+    document.getElementById('gmailReplySendBtn')?.addEventListener('click', async () => {
+      if (!activeGmailId || !state.user?.email) return;
+      const body = (document.getElementById('gmailReplyInput')?.value || '').trim();
+      const msgEl = document.getElementById('gmailModalMsg');
+      if (!body) return;
+      if (msgEl) msgEl.textContent = 'Sending reply...';
+      try {
+        const res = await api('/api/gmail/reply', { email: state.user.email, id: activeGmailId, body });
+        if (!res.ok) throw new Error(res.error || 'Reply failed');
+        document.getElementById('gmailReplyInput').value = '';
+        if (msgEl) msgEl.textContent = 'Reply sent!';
+      } catch (err) {
+        if (msgEl) msgEl.textContent = err.message;
+      }
+    });
+    document.getElementById('gmailMarkReadBtn')?.addEventListener('click', async () => {
+      if (!activeGmailId || !state.user?.email) return;
+      await api('/api/gmail/mark', { email: state.user.email, id: activeGmailId, read: true }).catch(() => {});
+      document.getElementById('gmailModalMsg').textContent = 'Marked as read.';
+    });
+    document.getElementById('gmailTrashBtn')?.addEventListener('click', async () => {
+      if (!activeGmailId || !state.user?.email) return;
+      await api('/api/gmail/trash', { email: state.user.email, id: activeGmailId }).catch(() => {});
+      document.getElementById('gmailReaderPanel')?.classList.add('hidden');
+      activeGmailId = null;
+      loadGmailInbox((document.getElementById('gmailSearchInput')?.value || '').trim());
+    });
     document.getElementById('toggleGmailBtn')?.addEventListener('click', () => {
       gmailModal?.classList.remove('hidden');
       refreshGmailStatus();
@@ -1816,6 +2001,19 @@
       renderInstalledExtensions();
     });
     document.getElementById('closeExtensionsModal')?.addEventListener('click', () => extModal?.classList.add('hidden'));
+    document.getElementById('extImportLocalBtn')?.addEventListener('click', async () => {
+      if (!window.olcDesktop?.extensionsImportLocal) return;
+      const res = await window.olcDesktop.extensionsImportLocal();
+      if (res?.ok && res.extension) {
+        if (!state.extensions.some((x) => x.id === res.extension.id)) {
+          state.extensions.unshift(res.extension);
+          saveExtensionsState();
+          renderInstalledExtensions();
+        }
+        const msgEl = document.getElementById('extModalMsg');
+        if (msgEl) msgEl.textContent = `Imported ${res.extension.name}!`;
+      }
+    });
     document.getElementById('extSearchBtn')?.addEventListener('click', async () => {
       const q = (document.getElementById('extSearchInput')?.value || '').trim();
       const wrap = document.getElementById('openVsxResultsWrap');

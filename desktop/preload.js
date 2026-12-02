@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('olcDesktop', {
   extensionsList: () => ipcRenderer.invoke('olc:extensions-list'),
   extensionsSave: (extensions) => ipcRenderer.invoke('olc:extensions-save', extensions),
   extensionsSearchOpenVSX: (query) => ipcRenderer.invoke('olc:extensions-search-openvsx', query),
+  extensionsImportLocal: () => ipcRenderer.invoke('olc:extensions-import-local'),
+  geminiDetectAccount: () => ipcRenderer.invoke('olc:gemini-detect-account'),
   hideOverlay: () => ipcRenderer.send('olc:hide-overlay'),
   openMainWindow: () => ipcRenderer.send('olc:open-main'),
   onOverlayShown: (cb) => ipcRenderer.on('olc:overlay-shown', (_e, data) => cb(data))

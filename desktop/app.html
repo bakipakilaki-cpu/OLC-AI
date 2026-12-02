@@ -226,7 +226,7 @@
 
   <!-- Account Settings & Usage Dialog -->
   <div class="modal-backdrop hidden" id="accountModal">
-    <div class="modal-box">
+    <div class="modal-box" style="width:min(620px,94vw);max-height:88vh;overflow-y:auto;">
       <div class="modal-top">
         <strong>Account Settings</strong>
         <button id="closeAccountModal">×</button>
@@ -240,10 +240,11 @@
         </div>
 
         <div style="display:flex;flex-direction:column;gap:6px;">
-          <div style="font-size:12px;color:var(--muted);">Gemini / Google Account (uses your Gemini key like Antigravity)</div>
+          <div style="font-size:12px;color:var(--muted);">Gemini / Google Account (uses your Gemini account like Antigravity)</div>
           <div style="display:flex;gap:6px;">
-            <input type="password" id="dGeminiKeyInput" placeholder="AIza... (Google AI Studio / Gemini Key)" style="flex:1;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12px;" />
+            <input type="password" id="dGeminiKeyInput" placeholder="AIza... or OAuth ya29... token" style="flex:1;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12px;" />
             <button class="btn-solid" id="dSaveGeminiKeyBtn" style="padding:7px 12px;font-size:12px;">Save</button>
+            <button class="btn-soft" id="dDetectGeminiBtn" style="padding:7px 10px;font-size:12px;" title="Detect local Gemini CLI / Antigravity OAuth account">Auto-Link</button>
           </div>
           <div id="dGeminiKeyStatus" style="font-size:11.5px;color:var(--muted);"></div>
         </div>
@@ -256,9 +257,40 @@
           </div>
         </div>
 
-        <p style="font-size:12px;color:var(--muted);margin:0;">
-          Manage API keys, credit codes &amp; Google OAuth at <strong>olcai.web.app/#account</strong>.
-        </p>
+        <div class="line-sep"></div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:12px;color:var(--muted);">OLC API Keys (<span id="dKeysLimitNote">0/5</span>)</span>
+            <span style="font-size:11px;color:var(--muted);">Endpoint: <code>POST /v1/chat/completions</code></span>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="dCreateKeyName" placeholder="Key name (e.g. My Website)" style="flex:1;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--text);font-size:12px;" />
+            <select id="dCreateKeyModel" style="background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:6px 8px;color:var(--text);font-size:12px;">
+              <option value="all">All Models</option>
+              <option value="olc-smart-standard">OLC Smart · Standard</option>
+              <option value="olc-smart-high">OLC Smart · High</option>
+              <option value="olc-codex-standard">OLC Codex · Standard</option>
+              <option value="olc-codex-high">OLC Codex · High</option>
+              <option value="olc-fast-standard">OLC Fast</option>
+            </select>
+            <button class="btn-solid" id="dCreateKeyBtn" style="padding:6px 12px;font-size:12px;">Create Key</button>
+          </div>
+          <div id="dApiKeysList" style="display:flex;flex-direction:column;gap:5px;max-height:140px;overflow-y:auto;"></div>
+        </div>
+
+        <div id="dAdminPanel" class="hidden" style="display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,0.02);">
+          <div style="font-size:12px;font-weight:600;color:#fde68a;">Admin Console (Unlimited Credits &amp; Keys)</div>
+          <div style="display:flex;gap:6px;">
+            <input type="number" id="dAdminCreditsAmt" value="1000" min="1" placeholder="Credits" style="width:110px;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:6px 8px;color:var(--text);font-size:12px;" />
+            <button class="btn-solid" id="dAdminGenCodeBtn" style="padding:6px 10px;font-size:12px;">Generate Credit Code</button>
+            <span id="dAdminGenCodeOut" style="font-size:12px;font-family:monospace;color:#86efac;align-self:center;"></span>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <input type="email" id="dAdminAddEmail" placeholder="User email to add credits" style="flex:1;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:6px 8px;color:var(--text);font-size:12px;" />
+            <input type="number" id="dAdminAddAmt" value="500" min="1" style="width:80px;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:6px 8px;color:var(--text);font-size:12px;" />
+            <button class="btn-soft" id="dAdminAddBtn" style="padding:6px 10px;font-size:12px;">+ Credits</button>
+          </div>
+        </div>
 
         <div class="line-sep"></div>
         <div class="memory-preview-block">
@@ -272,6 +304,24 @@
           <button class="btn-solid" id="dLogoutBtn" style="flex:1;">Sign Out</button>
         </div>
         <div class="modal-status" id="acctMsg"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NEW FILE MODAL (replaces unsupported window.prompt in Electron) -->
+  <div class="modal-backdrop hidden" id="newFileModal">
+    <div class="modal-box" style="width:min(440px,92vw);">
+      <div class="modal-top">
+        <strong>Create New File</strong>
+        <button id="closeNewFileModal">×</button>
+      </div>
+      <div class="modal-fields">
+        <input type="text" id="newFileNameInput" value="olc.md" placeholder="e.g. olc.md, README.md, app.js" style="background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:13px;" />
+        <textarea id="newFileContentInput" rows="4" placeholder="Optional initial file content..." style="background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:12.5px;resize:vertical;"></textarea>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-soft" id="cancelNewFileBtn" style="flex:1;">Cancel</button>
+          <button class="btn-solid" id="confirmNewFileBtn" style="flex:1;">Create File</button>
+        </div>
       </div>
     </div>
   </div>
@@ -317,7 +367,26 @@
         <input type="text" id="gmailSubjectInput" placeholder="Subject" style="background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12.5px;" />
         <textarea id="gmailBodyInput" rows="3" placeholder="Message..." style="background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12.5px;resize:vertical;"></textarea>
         <button class="btn-solid" id="gmailSendBtn">Send Email</button>
-        <div id="gmailInboxList" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;"></div>
+        <div style="display:flex;gap:6px;">
+          <input type="text" id="gmailSearchInput" placeholder="Search inbox (e.g. from:google.com, invoice)..." style="flex:1;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--text);font-size:12px;" />
+          <button class="btn-soft" id="gmailSearchBtn" style="padding:6px 12px;font-size:12px;">Search</button>
+        </div>
+        <div id="gmailInboxList" style="display:flex;flex-direction:column;gap:6px;max-height:200px;overflow-y:auto;"></div>
+        <div id="gmailReaderPanel" class="hidden" style="display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,0.02);">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong id="gmailReadSubject" style="font-size:13px;"></strong>
+            <div style="display:flex;gap:6px;">
+              <button class="btn-soft" id="gmailMarkReadBtn" style="padding:4px 8px;font-size:11px;">Mark Read</button>
+              <button class="btn-soft" id="gmailTrashBtn" style="padding:4px 8px;font-size:11px;color:#fca5a5;">Trash</button>
+            </div>
+          </div>
+          <div id="gmailReadMeta" style="font-size:11px;color:var(--muted);"></div>
+          <pre id="gmailReadBody" style="margin:0;white-space:pre-wrap;font-family:inherit;font-size:12px;max-height:140px;overflow-y:auto;"></pre>
+          <div style="display:flex;gap:6px;margin-top:4px;">
+            <input type="text" id="gmailReplyInput" placeholder="Write a quick reply..." style="flex:1;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:6px 10px;color:var(--text);font-size:12px;" />
+            <button class="btn-solid" id="gmailReplySendBtn" style="padding:6px 12px;font-size:12px;">Reply</button>
+          </div>
+        </div>
         <div class="modal-status" id="gmailModalMsg"></div>
       </div>
     </div>
@@ -334,6 +403,7 @@
         <div style="display:flex;gap:8px;">
           <input type="text" id="extSearchInput" placeholder="Search OpenVSX / VS Code extensions (e.g. python, prettier, git, theme)..." style="flex:1;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:12.5px;" />
           <button class="btn-solid" id="extSearchBtn">Search</button>
+          <button class="btn-soft" id="extImportLocalBtn" title="Import local .vsix or extension folder">Import .vsix</button>
         </div>
         <div style="font-size:12px;color:var(--muted);">Installed &amp; Built-in Extensions</div>
         <div id="installedExtList" style="display:flex;flex-direction:column;gap:8px;"></div>

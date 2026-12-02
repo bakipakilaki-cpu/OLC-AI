@@ -231,9 +231,11 @@ function imapRequest(gmailEmail, appPassword, commandsBuilder) {
   });
 }
 
-async function imapListGmail(gmailEmail, appPassword, maxResults = 10) {
+async function imapListGmail(gmailEmail, appPassword, maxResults = 10, query = '') {
   return imapRequest(gmailEmail, appPassword, async (sendCmd) => {
-    const search = await sendCmd('SEARCH ALL');
+    const cleanQ = String(query || '').replace(/"/g, '').trim();
+    const searchCmd = cleanQ ? `SEARCH OR SUBJECT "${cleanQ}" FROM "${cleanQ}"` : 'SEARCH ALL';
+    const search = await sendCmd(searchCmd);
     const match = search.raw.match(/\* SEARCH ([^\r\n]+)/);
     const nums = match ? match[1].trim().split(/\s+/).filter(Boolean) : [];
     const recent = nums.slice(-maxResults).reverse();
@@ -253,15 +255,42 @@ async function imapListGmail(gmailEmail, appPassword, maxResults = 10) {
 
 async function imapReadGmail(gmailEmail, appPassword, messageId) {
   return imapRequest(gmailEmail, appPassword, async (sendCmd) => {
-    const fetched = await sendCmd(`FETCH ${String(messageId).replace(/[^\d]/g, '')} (BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE)] BODY.PEEK[TEXT]<0.6000>)`);
+    const fetched = await sendCmd(`FETCH ${String(messageId).replace(/[^\d]/g, '')} (BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)] BODY.PEEK[TEXT]<0.6000>)`);
     const raw = fetched.raw;
     const from = (raw.match(/^From:\s*(.+)$/im) || [])[1]?.trim() || '';
     const to = (raw.match(/^To:\s*(.+)$/im) || [])[1]?.trim() || '';
     const subject = (raw.match(/^Subject:\s*(.+)$/im) || [])[1]?.trim() || '(No Subject)';
     const date = (raw.match(/^Date:\s*(.+)$/im) || [])[1]?.trim() || '';
+    const msgIdHeader = (raw.match(/^Message-ID:\s*(.+)$/im) || [])[1]?.trim() || '';
     const body = raw.split(/\r\n\r\n/).slice(1).join('\n\n').replace(/A\d+ OK.*$/s, '').trim();
-    return { id: messageId, from, to, subject, date, body };
+    return { id: messageId, from, to, subject, date, messageIdHeader, body };
   });
+}
+
+async function gmailApiModifyLabels(accessToken, messageId, addLabelIds = [], removeLabelIds = []) {
+  const resp = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}/modify`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ addLabelIds, removeLabelIds }),
+    signal: AbortSignal.timeout(10000)
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data?.error?.message || `Gmail modify failed (${resp.status})`);
+  return { ok: true, id: data.id, labelIds: data.labelIds };
+}
+
+async function gmailApiTrash(accessToken, messageId) {
+  const resp = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}/trash`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(10000)
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data?.error?.message || `Gmail trash failed (${resp.status})`);
+  return { ok: true, id: data.id };
 }
 
 async function listEmails(gmailCreds, query = '', maxResults = 10) {
@@ -270,7 +299,7 @@ async function listEmails(gmailCreds, query = '', maxResults = 10) {
     return gmailApiList(gmailCreds.accessToken, query, maxResults);
   }
   if (gmailCreds.gmailEmail && gmailCreds.appPassword) {
-    return imapListGmail(gmailCreds.gmailEmail, gmailCreds.appPassword, maxResults);
+    return imapListGmail(gmailCreds.gmailEmail, gmailCreds.appPassword, maxResults, query);
   }
   throw new Error('Gmail credentials incomplete.');
 }
@@ -298,8 +327,59 @@ async function sendEmail(gmailCreds, { to, subject, body }) {
   throw new Error('Gmail credentials incomplete.');
 }
 
+async function replyEmail(gmailCreds, { messageId, body }) {
+  if (!gmailCreds) throw new Error('Gmail is not connected.');
+  const orig = await readEmail(gmailCreds, messageId);
+  const replyTo = (orig.from.match(/<([^>]+)>/) || [])[1] || orig.from;
+  const subj = /^re:/i.test(orig.subject) ? orig.subject : `Re: ${orig.subject}`;
+  return sendEmail(gmailCreds, { to: replyTo, subject: subj, body });
+}
+
+async function trashEmail(gmailCreds, messageId) {
+  if (!gmailCreds) throw new Error('Gmail is not connected.');
+  if (gmailCreds.accessToken) {
+    return gmailApiTrash(gmailCreds.accessToken, messageId);
+  }
+  if (gmailCreds.gmailEmail && gmailCreds.appPassword) {
+    const num = String(messageId).replace(/[^\d]/g, '');
+    return imapRequest(gmailCreds.gmailEmail, gmailCreds.appPassword, async (sendCmd) => {
+      await sendCmd(`STORE ${num} +FLAGS (\\Deleted)`);
+      await sendCmd('EXPUNGE');
+      return { ok: true, id: messageId };
+    });
+  }
+  throw new Error('Gmail credentials incomplete.');
+}
+
+async function markEmail(gmailCreds, messageId, { read, starred } = {}) {
+  if (!gmailCreds) throw new Error('Gmail is not connected.');
+  if (gmailCreds.accessToken) {
+    const add = [];
+    const remove = [];
+    if (read === true) remove.push('UNREAD');
+    if (read === false) add.push('UNREAD');
+    if (starred === true) add.push('STARRED');
+    if (starred === false) remove.push('STARRED');
+    return gmailApiModifyLabels(gmailCreds.accessToken, messageId, add, remove);
+  }
+  if (gmailCreds.gmailEmail && gmailCreds.appPassword) {
+    const num = String(messageId).replace(/[^\d]/g, '');
+    return imapRequest(gmailCreds.gmailEmail, gmailCreds.appPassword, async (sendCmd) => {
+      if (read === true) await sendCmd(`STORE ${num} +FLAGS (\\Seen)`);
+      if (read === false) await sendCmd(`STORE ${num} -FLAGS (\\Seen)`);
+      if (starred === true) await sendCmd(`STORE ${num} +FLAGS (\\Flagged)`);
+      if (starred === false) await sendCmd(`STORE ${num} -FLAGS (\\Flagged)`);
+      return { ok: true, id: messageId };
+    });
+  }
+  throw new Error('Gmail credentials incomplete.');
+}
+
 module.exports = {
   listEmails,
   readEmail,
-  sendEmail
+  sendEmail,
+  replyEmail,
+  trashEmail,
+  markEmail
 };
