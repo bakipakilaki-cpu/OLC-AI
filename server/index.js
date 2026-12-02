@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const gmailHelper = require('./gmail-helper');
+const fileGenerator = require('./file-generator');
 
 const osControlPath = fs.existsSync(path.join(__dirname, '../desktop/os-control.js'))
   ? path.join(__dirname, '../desktop/os-control.js')
@@ -455,6 +456,11 @@ function buildSystemPrompt(mode, screenSize, cwd, source, memoryNotes = [], rece
       ? 'Platform: Web Chat & Coding mode (screen vision and mouse control are disabled on Web and only available in OLC Desktop).'
       : `Platform: OLC Desktop unified assistant (can handle general chat, screen vision, OS automation, and workspace coding in one conversation). Host OS: ${process.platform}. Logical screen size: ${dims}.${folderNote || '\nNo workspace folder is attached to this conversation (Home mode).'}`
   ];
+
+  lines.push(
+    'UNIVERSAL FILE & PROJECT GENERATION: You can create ANY type of file or project (PDF documents, BBC micro:bit projects with main.py + main.ts + pxt.json, Python, Java, JavaScript, TypeScript, HTML, CSS, C/C++, JSON, CSV, SVG, Markdown, etc.).',
+    'Whenever the user asks you to create/generate a downloadable file, document, PDF, or multi-file project (like a micro:bit project or website), ALWAYS output each file inside a fenced block like:\n```olc-file path="filename.ext"\n<full file content>\n```\n(For PDFs, put the clean document text inside ```olc-file path="document.pdf" ... ``` AND on Desktop also emit {"type":"create_pdf","path":"document.pdf","title":"Document Title","content":"..."} inside ```olc-actions``` so it is saved directly to disk as a real binary PDF!)'
+  );
 
   if (gmailEmail) {
     lines.push(
@@ -1477,7 +1483,11 @@ const server = http.createServer(async (req, res) => {
         for (const act of actions) {
           try {
             let out;
-            if (act.type === 'gmail_list') {
+            if (act.type === 'create_pdf') {
+              const pdfBuf = fileGenerator.generatePdfBuffer(act.title || act.path || 'OLC Document', act.content || '');
+              out = osControl.writeFolderFile(cwd, act.path || 'document.pdf', '', pdfBuf.toString('base64'));
+              out.action = 'create_pdf';
+            } else if (act.type === 'gmail_list') {
               const items = await gmailHelper.listEmails(gmailCreds, act.query || '', act.maxResults || 10);
               out = { ok: true, action: 'gmail_list', emails: items };
             } else if (act.type === 'gmail_read') {

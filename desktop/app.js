@@ -398,6 +398,70 @@
     modal?.classList.remove('hidden');
   }
 
+  function buildClientPdfBlob(title, bodyText) {
+    const esc = (s) => String(s || '').replace(/[^\x20-\x7E]/g, ' ').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+    const lines = [];
+    for (const raw of String(bodyText || '').split(/\r?\n/)) {
+      if (!raw.trim()) { lines.push(''); continue; }
+      let cur = '';
+      for (const w of raw.split(/\s+/)) {
+        if ((cur + ' ' + w).trim().length > 86) { if (cur) lines.push(cur); cur = w; }
+        else cur = cur ? `${cur} ${w}` : w;
+      }
+      if (cur) lines.push(cur);
+    }
+    const pages = [];
+    for (let i = 0; i < Math.max(1, lines.length); i += 44) pages.push(lines.slice(i, i + 44));
+    const objs = ['', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'];
+    const pageIds = [];
+    pages.forEach((pLines, idx) => {
+      const cmds = ['BT'];
+      if (idx === 0 && title) cmds.push(`/F2 16 Tf 50 760 Td (${esc(title)}) Tj /F1 11 Tf 0 -28 Td`);
+      else cmds.push('/F1 11 Tf 50 760 Td');
+      pLines.forEach((l) => cmds.push(`(${esc(l)}) Tj 0 -15 Td`));
+      cmds.push('ET');
+      const st = cmds.join('\n');
+      const cid = objs.push(`<< /Length ${st.length} >>\nstream\n${st}\nendstream`);
+      const pid = objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${cid} 0 R >>`);
+      pageIds.push(pid);
+    });
+    objs[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+    objs[1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`;
+    let pdf = '%PDF-1.4\n';
+    const offs = [0];
+    objs.forEach((o, i) => { offs.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+    const xref = pdf.length;
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objs.length; i++) pdf += `${String(offs[i]).padStart(10, '0')} 00000 n \n`;
+    pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+    return new Blob([pdf], { type: 'application/pdf' });
+  }
+
+  function downloadDesktopGeneratedFile(filename, content) {
+    const cleanName = String(filename || 'olc-file.txt').split('/').pop() || 'olc-file.txt';
+    const blob = cleanName.toLowerCase().endsWith('.pdf')
+      ? buildClientPdfBlob(cleanName.replace(/\.pdf$/i, ''), content)
+      : new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = cleanName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function inferDesktopFilename(lang, code) {
+    const m = String(lang || '').match(/path=["']?([^"'\s]+)["']?/i);
+    if (m) return m[1];
+    const l = String(lang || '').toLowerCase().trim();
+    const extMap = { python: 'main.py', py: 'main.py', javascript: 'app.js', js: 'app.js', typescript: 'main.ts', ts: 'main.ts', html: 'index.html', css: 'styles.css', java: 'Main.java', cpp: 'main.cpp', c: 'main.c', json: 'data.json', csv: 'data.csv', svg: 'graphic.svg', markdown: 'document.md', md: 'document.md', bash: 'script.sh', sh: 'script.sh', sql: 'query.sql' };
+    if (extMap[l]) return extMap[l];
+    if (/^\s*<!doctype|^\s*<html/i.test(code)) return 'index.html';
+    return 'file.txt';
+  }
+
   function renderRichContent(container, text) {
     const parts = String(text || '').split(/(```[\s\S]*?```)/g);
     parts.forEach((part) => {
@@ -406,23 +470,41 @@
         const nl = inner.indexOf('\n');
         const lang = nl > -1 ? inner.slice(0, nl).trim() || 'code' : 'code';
         const code = nl > -1 ? inner.slice(nl + 1) : inner;
+        const fileName = inferDesktopFilename(lang, code);
 
         const wrap = document.createElement('div');
         wrap.className = 'code-block-wrap';
         const head = document.createElement('div');
         head.className = 'code-block-head';
         const langSpan = document.createElement('span');
-        langSpan.textContent = lang;
+        langSpan.textContent = lang.startsWith('olc-file') ? `📄 ${fileName}` : lang;
 
         const btnGroup = document.createElement('div');
         btnGroup.style.display = 'flex';
         btnGroup.style.gap = '10px';
-        if (lang.toLowerCase() === 'html' || /^\s*<!doctype|^\s*<html/i.test(code)) {
+        if (lang.toLowerCase() === 'html' || fileName.endsWith('.html') || /^\s*<!doctype|^\s*<html/i.test(code)) {
           const prevBtn = document.createElement('button');
           prevBtn.textContent = 'Preview & Publish';
           prevBtn.onclick = () => openHtmlPreview(code);
           btnGroup.appendChild(prevBtn);
         }
+        const dlBtn = document.createElement('button');
+        dlBtn.textContent = `Download ${fileName}`;
+        dlBtn.onclick = () => downloadDesktopGeneratedFile(fileName, code);
+        btnGroup.appendChild(dlBtn);
+
+        if (window.olcDesktop?.writeFile && !fileName.endsWith('.pdf')) {
+          const saveBtn = document.createElement('button');
+          saveBtn.textContent = 'Save to Folder';
+          saveBtn.onclick = async () => {
+            const res = await window.olcDesktop.writeFile(state.selectedFolder || null, fileName, code);
+            saveBtn.textContent = res?.ok ? 'Saved!' : 'Error';
+            if (res?.ok && state.selectedFolder) refreshFolderUI();
+            setTimeout(() => { saveBtn.textContent = 'Save to Folder'; }, 1600);
+          };
+          btnGroup.appendChild(saveBtn);
+        }
+
         const copyBtn = document.createElement('button');
         copyBtn.textContent = 'Copy';
         copyBtn.onclick = () => navigator.clipboard?.writeText(code);
