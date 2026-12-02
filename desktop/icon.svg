@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="olcBg" x1="20" y1="20" x2="236" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141824"/>
+      <stop offset="100%" stop-color="#090b10"/>
+    </linearGradient>
+    <linearGradient id="olcRing" x1="48" y1="48" x2="208" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="55%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#olcBg)"/>
+  <rect x="6" y="6" width="244" height="244" rx="52" stroke="rgba(255,255,255,0.12)" stroke-width="3"/>
+  <circle cx="128" cy="128" r="76" stroke="rgba(59,130,246,0.22)" stroke-width="10"/>
+  <circle cx="128" cy="128" r="64" stroke="url(#olcRing)" stroke-width="11" stroke-dasharray="280 56" stroke-linecap="round"/>
+  <circle cx="128" cy="128" r="30" fill="#f8fafc"/>
+  <circle cx="128" cy="128" r="13" fill="#0b0f19"/>
+  <path d="M128 32v20M128 204v20M32 128h20M204 128h20" stroke="#60a5fa" stroke-width="7" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,21 @@
+{
+  "name": "olc-ai",
+  "version": "1.0.0",
+  "description": "OLC Desktop & OLC AI — Cross-platform screen vision, mouse/OS control, coding & chat assistant",
+  "private": true,
+  "scripts": {
+    "start:server": "node server/index.js",
+    "start:desktop": "cd desktop && npm start",
+    "dev": "node server/index.js",
+    "deploy:hosting": "firebase deploy --only hosting"
+  },
+  "keywords": [
+    "olc-desktop",
+    "olc-ai",
+    "screen-vision",
+    "computer-use",
+    "groq",
+    "gemini"
+  ],
+  "license": "MIT"
+}

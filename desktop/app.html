@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OLC Desktop</title>
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <!-- LOGIN-FIRST GATE -->
+  <div class="auth-gate" id="desktopAuthGate">
+    <div class="auth-card">
+      <div class="auth-head-row">
+        <img src="./icon.svg" alt="OLC" width="44" height="44" />
+        <div>
+          <div style="font-weight:700;font-size:17px;">OLC Desktop</div>
+          <div style="font-size:11.5px;color:var(--muted);">Sign in to sync chats &amp; unlock desktop AI</div>
+        </div>
+      </div>
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" id="dTabSignIn">Sign In</button>
+        <button type="button" class="auth-tab" id="dTabRegister">Create Account</button>
+      </div>
+      <button class="google-soon-btn" id="dGoogleSoonBtn">Continue with Google (Web / Soon)</button>
+      <div class="auth-sep"><span>or with email</span></div>
+      <label id="dGateNameWrap" class="hidden">Full Name
+        <input type="text" id="dGateName" placeholder="Your name" />
+      </label>
+      <label>Email
+        <input type="email" id="dGateEmail" placeholder="you@example.com" />
+      </label>
+      <label>Password
+        <div class="pass-input-wrap">
+          <input type="password" id="dGatePass" placeholder="Enter password (min 4 chars)" />
+          <button type="button" class="pass-eye-btn" id="dGateTogglePass">Show</button>
+        </div>
+      </label>
+      <label id="dGateConfirmWrap" class="hidden">Confirm Password
+        <input type="password" id="dGateConfirmPass" placeholder="Re-enter password" />
+      </label>
+      <button class="btn-solid" style="width:100%;" id="dGateSubmitBtn">Sign In</button>
+      <div class="auth-sep"><span>or 12-digit code from olcai.web.app</span></div>
+      <div style="display:flex;gap:8px;width:100%;">
+        <input type="text" id="dQuickCodeInput" maxlength="14" placeholder="1234-5678-9012" style="flex:1;letter-spacing:1px;" />
+        <button type="button" class="btn-solid" id="dQuickCodeBtn" style="white-space:nowrap;">Use Code</button>
+      </div>
+      <div class="modal-status" id="dGateStatus"></div>
+    </div>
+  </div>
+
+  <!-- CHATGPT-STYLE DESKTOP SHELL -->
+  <div class="chatgpt-shell hidden" id="desktopShell">
+    <aside class="sidebar">
+      <div class="sidebar-drag-bar">
+        <img src="./icon.svg" alt="OLC" width="18" height="18" style="border-radius:5px;" />
+        <span class="sidebar-brand">OLC Desktop</span>
+      </div>
+
+      <!-- Claude Desktop-style Home / Code Switcher -->
+      <div class="space-switcher" role="tablist" aria-label="Workspace Switcher">
+        <button class="space-tab active" id="spaceHomeBtn" data-space="home" role="tab" aria-selected="true">Home</button>
+        <button class="space-tab" id="spaceCodeBtn" data-space="code" role="tab" aria-selected="false">Code</button>
+      </div>
+
+      <button class="sidebar-action-btn" id="newChatBtn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 5v14M5 12h14"></path>
+        </svg>
+        <span id="newChatLabel">New chat</span>
+      </button>
+
+      <div class="sidebar-block" id="folderBlock">
+        <div class="block-title">CODING FOLDERS</div>
+        <div class="folder-pick-row">
+          <button class="folder-pick-btn" id="selectFolderBtn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
+            </svg>
+            <span id="folderLabel">+ Add Project</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-block recents-block">
+        <div class="block-title" id="chatsSectionTitle">CHATS</div>
+        <input type="search" id="desktopChatSearch" placeholder="Search chats..." style="width:100%;margin:4px 0 8px;padding:6px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12px;" />
+        <div class="recents-list" id="chatHistoryList"></div>
+      </div>
+
+      <div class="sidebar-bottom">
+        <button class="remote-toggle-btn" id="dRemoteToggleBtn" title="Allow your phone or another PC on olcai.web.app to code in your folder &amp; control this laptop">
+          <span class="remote-dot offline" id="dRemoteDot"></span>
+          <span id="dRemoteLabel">Remote Access: OFF</span>
+        </button>
+        <div class="shortcut-row">
+          <span>Overlay</span>
+          <kbd id="shortcutHintKbd">Cmd + Shift + S</kbd>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="profile-row" id="openAccountBtn" style="flex:1;">
+            <span class="avatar-badge" id="avatarInitial">O</span>
+            <div class="profile-info">
+              <div id="accountEmailLabel">Account</div>
+              <div class="tier-sub" id="accountTierLabel">Free Starter</div>
+            </div>
+          </button>
+          <button class="top-pill" id="sidebarLogoutBtn" title="Sign Out" style="padding:6px 10px;font-size:11.5px;">Sign Out</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="chat-canvas">
+      <header class="top-bar">
+        <div class="top-left">
+          <label class="see-toggle">
+            <input type="checkbox" id="autoSeeCheck" />
+            <span>Auto-See Screen</span>
+          </label>
+        </div>
+        <div class="top-right">
+          <button class="top-pill hidden" id="stopAgentBtn" style="border-color:#ef4444;color:#fca5a5;">Stop Agent (Esc)</button>
+          <span class="top-folder-pill hidden" id="topFolderPill"></span>
+          <button class="top-pill hidden" id="toggleFilesBtn">Files</button>
+          <select id="desktopThemeSelect" class="chatgpt-model-select composer-model-select" title="Theme" style="height:28px;">
+            <option value="dark">Dark</option>
+            <option value="amoled">AMOLED</option>
+            <option value="midnight">Midnight</option>
+            <option value="light">Light</option>
+          </select>
+          <button class="top-pill" id="toggleGmailBtn" title="Link Gmail to read &amp; send emails with AI">Gmail</button>
+          <button class="top-pill" id="toggleExtensionsBtn" title="Manage Antigravity &amp; VS Code extensions">Extensions</button>
+          <button class="top-pill" id="toggleTerminalBtn" title="Toggle built-in terminal">Terminal</button>
+          <button class="top-pill" id="desktopExportMdBtn" title="Download chat as olc.md">olc.md</button>
+          <button class="top-pill" id="desktopShareChatBtn" title="Share chat link (no login required to view)">Share</button>
+          <button class="top-pill" id="captureNowBtn">Capture Screen</button>
+        </div>
+      </header>
+
+      <div class="workspace-body">
+        <div class="thread-column">
+          <div class="thread-scroll" id="messagesScroll">
+            <div class="welcome-center" id="emptyHero">
+              <img src="./icon.svg" alt="OLC" width="52" height="52" style="border-radius:14px;" />
+              <h1>What can I help with?</h1>
+              <div class="quick-pills">
+                <button class="quick-pill" data-prompt="Look at my screen and click the New Tab button in Chrome.">See screen &amp; click</button>
+                <button class="quick-pill" data-prompt="Inspect the files in my selected folder and summarize the project.">Inspect folder</button>
+                <button class="quick-pill" data-prompt="Write a clean script in my selected folder.">Code in folder</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="composer-dock">
+            <div class="desktop-terminal-drawer hidden" id="desktopTerminalDrawer">
+              <div class="term-head">
+                <span>Terminal <small id="dTermCwdLabel" style="color:var(--muted);"></small></span>
+                <button type="button" id="dTermCloseBtn" style="background:transparent;border:none;color:var(--muted);cursor:pointer;font-size:14px;">×</button>
+              </div>
+              <pre id="dTermOutput" class="term-output">Ready. Run commands in your active project folder.</pre>
+              <div class="term-input-row">
+                <input type="text" id="dTermInput" placeholder="e.g. ls -la, git status, npm test" />
+                <button type="button" class="btn-solid" id="dTermRunBtn" style="padding:6px 12px;font-size:12px;">Run</button>
+              </div>
+            </div>
+            <div class="pill-composer">
+              <div class="screen-chip hidden" id="attachmentStrip">
+                <img id="attachedThumb" alt="Screen" />
+                <span id="attachedInfo">Screen attached</span>
+                <button id="removeAttachmentBtn" title="Remove">×</button>
+              </div>
+              <div class="upload-chips hidden" id="desktopUploadChips"></div>
+              <div class="queued-bar hidden" id="desktopQueueBar"></div>
+              <textarea id="promptBox" rows="1" placeholder="Ask anything"></textarea>
+              <div class="composer-actions">
+                <div class="left-tools">
+                  <input type="file" id="desktopFileInput" multiple class="hidden" accept="image/*,.txt,.md,.js,.ts,.tsx,.jsx,.py,.json,.html,.css,.sql,.sh,.yaml,.yml" />
+                  <button class="circle-tool" id="composerUploadBtn" title="Upload files or images">+</button>
+                  <button class="text-tool" id="composerCaptureBtn">Screen</button>
+                  <button class="text-tool" id="composerFolderBtn">Folder</button>
+                  <button class="text-tool" id="composerPhotoBtn" title="Generate a photo with AI">Photo</button>
+                  <button class="text-tool" id="desktopWebSearchBtn" title="Toggle live web search">Web</button>
+                </div>
+                <div class="right-tools">
+                  <select id="modelSelect" class="chatgpt-model-select composer-model-select" title="Select model">
+                    <option value="olc-auto">OLC Auto</option>
+                    <option value="olc-smart-standard">OLC Smart · Standard</option>
+                    <option value="olc-smart-high">OLC Smart · High</option>
+                    <option value="olc-fast-low">OLC Fast · Low</option>
+                    <option value="olc-fast-standard">OLC Fast · Standard</option>
+                    <option value="olc-fast-high">OLC Fast · High</option>
+                    <option value="olc-ultra-standard">OLC Ultra · Standard</option>
+                    <option value="olc-ultra-high">OLC Ultra · High</option>
+                    <option value="olc-codex-standard">OLC Codex · Standard</option>
+                    <option value="olc-codex-high">OLC Codex · High</option>
+                  </select>
+                  <button class="circle-tool" id="desktopVoiceBtn" title="Voice Mode (5 Voices)">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"></path>
+                    </svg>
+                  </button>
+                  <button class="send-arrow" id="sendBtn" title="Send">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                      <path d="M12 19V5M5 12l7-7 7 7"></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="files-sidebar hidden" id="filesDrawer">
+          <div class="files-head">
+            <span>Folder Files</span>
+            <div style="display:flex;gap:4px;">
+              <button id="newFileInFolderBtn" title="Create new file (e.g. olc.md)">+</button>
+              <button id="refreshFilesBtn">↻</button>
+            </div>
+          </div>
+          <div class="files-scroll" id="filesList"></div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- Account Settings & Usage Dialog -->
+  <div class="modal-backdrop hidden" id="accountModal">
+    <div class="modal-box">
+      <div class="modal-top">
+        <strong>Account Settings</strong>
+        <button id="closeAccountModal">×</button>
+      </div>
+      <div class="modal-fields">
+        <div class="usage-card">
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;">
+            <span id="dAcctPlanBadge">FREE</span>
+            <strong id="dUsageText">100 Credits</strong>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div style="font-size:12px;color:var(--muted);">Gemini / Google Account (uses your Gemini key like Antigravity)</div>
+          <div style="display:flex;gap:6px;">
+            <input type="password" id="dGeminiKeyInput" placeholder="AIza... (Google AI Studio / Gemini Key)" style="flex:1;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12px;" />
+            <button class="btn-solid" id="dSaveGeminiKeyBtn" style="padding:7px 12px;font-size:12px;">Save</button>
+          </div>
+          <div id="dGeminiKeyStatus" style="font-size:11.5px;color:var(--muted);"></div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div style="font-size:12px;color:var(--muted);">Redeem Credit / Plan Code (11 chars)</div>
+          <div style="display:flex;gap:6px;">
+            <input type="text" id="dRedeemCodeInput" maxlength="11" placeholder="A7K9P2M4X8Q" style="flex:1;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12px;text-transform:uppercase;" />
+            <button class="btn-solid" id="dRedeemBtn" style="padding:7px 12px;font-size:12px;">Redeem</button>
+          </div>
+        </div>
+
+        <p style="font-size:12px;color:var(--muted);margin:0;">
+          Manage API keys, credit codes &amp; Google OAuth at <strong>olcai.web.app/#account</strong>.
+        </p>
+
+        <div class="line-sep"></div>
+        <div class="memory-preview-block">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">Learned Cross-Chat Memory</div>
+          <ul class="memory-preview-list" id="dMemoryList">
+            <li class="muted-mem">No saved memory notes yet.</li>
+          </ul>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-soft" id="dClearMemBtn" style="flex:1;">Reset Learned Memory</button>
+          <button class="btn-solid" id="dLogoutBtn" style="flex:1;">Sign Out</button>
+        </div>
+        <div class="modal-status" id="acctMsg"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIVE HTML PREVIEW & PUBLISH MODAL (olcai.web.app/<slug>) -->
+  <div class="modal-backdrop hidden" id="htmlPreviewModal">
+    <div class="modal-box" style="width:min(920px,94vw);height:min(680px,90vh);">
+      <div class="modal-top">
+        <strong>Live HTML Preview &amp; Publish to olcai.web.app</strong>
+        <button id="closeHtmlPreviewBtn">×</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <span style="font-size:12.5px;color:var(--muted);font-family:monospace;">https://olcai.web.app/</span>
+        <input type="text" id="publishSlugInput" placeholder="yourslug" style="flex:1;min-width:160px;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);" />
+        <button class="btn-solid" id="publishHtmlBtn">Publish Live</button>
+        <span id="publishStatusLine" style="font-size:12px;color:var(--muted);"></span>
+      </div>
+      <iframe id="htmlPreviewFrame" sandbox="allow-scripts" style="flex:1;width:100%;border:1px solid var(--border);border-radius:10px;background:#fff;"></iframe>
+    </div>
+  </div>
+
+  <!-- GMAIL MODAL -->
+  <div class="modal-backdrop hidden" id="gmailModal">
+    <div class="modal-box" style="width:min(680px,94vw);max-height:86vh;overflow-y:auto;">
+      <div class="modal-top">
+        <strong>Gmail Integration (AI Email Assistant)</strong>
+        <button id="closeGmailModal">×</button>
+      </div>
+      <div class="modal-fields">
+        <div id="gmailStatusLine" style="font-size:12.5px;color:var(--muted);">Not connected. Connect your Gmail so OLC AI can read and send emails.</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <input type="email" id="gmailEmailInput" placeholder="yourname@gmail.com" style="background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:12.5px;" />
+          <input type="password" id="gmailSecretInput" placeholder="Gmail App Password (or OAuth ya29...)" style="background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:12.5px;" />
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-solid" id="gmailConnectBtn" style="flex:1;">Connect Gmail</button>
+          <button class="btn-soft hidden" id="gmailDisconnectBtn">Disconnect</button>
+          <button class="btn-soft hidden" id="gmailRefreshInboxBtn">Refresh Inbox</button>
+        </div>
+        <div class="line-sep"></div>
+        <div style="font-size:12px;color:var(--muted);">Quick Send Email</div>
+        <input type="email" id="gmailToInput" placeholder="To: recipient@example.com" style="background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12.5px;" />
+        <input type="text" id="gmailSubjectInput" placeholder="Subject" style="background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12.5px;" />
+        <textarea id="gmailBodyInput" rows="3" placeholder="Message..." style="background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text);font-size:12.5px;resize:vertical;"></textarea>
+        <button class="btn-solid" id="gmailSendBtn">Send Email</button>
+        <div id="gmailInboxList" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;"></div>
+        <div class="modal-status" id="gmailModalMsg"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- EXTENSIONS MODAL (ANTIGRAVITY & VS CODE STYLE) -->
+  <div class="modal-backdrop hidden" id="extensionsModal">
+    <div class="modal-box" style="width:min(720px,94vw);max-height:86vh;overflow-y:auto;">
+      <div class="modal-top">
+        <strong>Extensions (Antigravity &amp; VS Code Marketplace)</strong>
+        <button id="closeExtensionsModal">×</button>
+      </div>
+      <div class="modal-fields">
+        <div style="display:flex;gap:8px;">
+          <input type="text" id="extSearchInput" placeholder="Search OpenVSX / VS Code extensions (e.g. python, prettier, git, theme)..." style="flex:1;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:8px 10px;color:var(--text);font-size:12.5px;" />
+          <button class="btn-solid" id="extSearchBtn">Search</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted);">Installed &amp; Built-in Extensions</div>
+        <div id="installedExtList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        <div id="openVsxResultsWrap" class="hidden">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">OpenVSX Marketplace Results</div>
+          <div id="openVsxList" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+        <div class="modal-status" id="extModalMsg"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./voice.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

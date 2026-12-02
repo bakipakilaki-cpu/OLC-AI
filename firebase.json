@@ -1,0 +1,21 @@
+{
+  "hosting": {
+    "target": "olcai",
+    "public": "web",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**",
+      "server/**",
+      "desktop/**",
+      "android/**",
+      "dist/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "appId": "app.web.olcai.mobile",
+  "appName": "OLC Phone",
+  "webDir": "../web",
+  "server": {
+    "url": "https://olcai.web.app",
+    "cleartext": false
+  }
+}

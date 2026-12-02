@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>OLC Quick Overlay</title>
+  <style>
+    :root {
+      --bg: rgba(18, 19, 24, 0.94);
+      --surface: rgba(29, 31, 38, 0.96);
+      --border: rgba(255, 255, 255, 0.11);
+      --accent: #3b82f6;
+      --text: #f4f4f5;
+      --muted: #9ca3af;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      color: var(--text);
+      overflow: hidden;
+    }
+    .overlay-shell {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      backdrop-filter: blur(20px);
+      -webkit-app-region: drag;
+    }
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 8px #22c55e;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      -webkit-app-region: no-drag;
+    }
+    select, button {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 5px 9px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    .preview-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      -webkit-app-region: no-drag;
+    }
+    .thumb {
+      width: 124px;
+      height: 72px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      object-fit: cover;
+      background: #0b0c10;
+      flex-shrink: 0;
+    }
+    textarea {
+      flex: 1;
+      height: 72px;
+      resize: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      padding: 10px;
+      font-size: 13px;
+      outline: none;
+      font-family: inherit;
+    }
+    textarea:focus { border-color: var(--accent); }
+    .action-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+      -webkit-app-region: no-drag;
+    }
+    .output {
+      flex: 1;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      user-select: text;
+      -webkit-user-select: text;
+      -webkit-app-region: no-drag;
+    }
+  </style>
+</head>
+<body>
+  <div class="overlay-shell">
+    <div class="top-bar">
+      <div class="brand">
+        <span class="dot"></span>
+        <span>OLC</span>
+        <span id="shortcutLabel" style="color:var(--muted);font-family:monospace;font-size:11px;">Cmd + Shift + S</span>
+      </div>
+      <div class="controls">
+        <select id="modelSelect">
+          <option value="olc-auto">OLC Auto</option>
+          <option value="olc-smart-standard">OLC Smart · Standard</option>
+          <option value="olc-smart-high">OLC Smart · High</option>
+          <option value="olc-fast-low">OLC Fast · Low</option>
+          <option value="olc-fast-standard">OLC Fast · Standard</option>
+          <option value="olc-fast-high">OLC Fast · High</option>
+          <option value="olc-ultra-standard">OLC Ultra · Standard</option>
+          <option value="olc-ultra-high">OLC Ultra · High</option>
+          <option value="olc-codex-standard">OLC Codex · Standard</option>
+          <option value="olc-codex-high">OLC Codex · High</option>
+        </select>
+        <button id="recaptureBtn">Re-Capture</button>
+        <button id="fullBtn">Open OLC Desktop</button>
+        <button id="closeBtn">Esc</button>
+      </div>
+    </div>
+
+    <div class="preview-row">
+      <img id="screenThumb" class="thumb" alt="Screen capture" />
+      <textarea id="promptInput" placeholder="Tell OLC what to click, move mouse to, or run silently... (Enter)"></textarea>
+    </div>
+
+    <div class="action-bar">
+      <span>Auto-clicks &amp; silent commands active</span>
+      <div style="display:flex;gap:6px;">
+        <button id="copyOverlayBtn">Copy Output</button>
+        <button id="sendBtn" class="btn-primary">Run</button>
+      </div>
+    </div>
+
+    <div id="outputBox" class="output">Screen ready. Tell OLC what to do on your screen.</div>
+  </div>
+
+  <script>
+    let currentScreenBase64 = null;
+    let currentScreenSize = { width: 1920, height: 1080 };
+
+    const thumb = document.getElementById('screenThumb');
+    const promptInput = document.getElementById('promptInput');
+    const outputBox = document.getElementById('outputBox');
+    const modelSelect = document.getElementById('modelSelect');
+
+    function syncOverlayModelAccess() {
+      let user = null;
+      try { user = JSON.parse(localStorage.getItem('olc_user') || 'null'); } catch (_) {}
+      const isUnlimited = user?.email === 'bakipakilaki@gmail.com' || user?.role === 'admin' || user?.tier === 'infinity' || Boolean(user?.unlimited);
+      const tier = isUnlimited ? 'max' : (user?.tier || 'free');
+      Array.from(modelSelect.options).forEach((opt) => {
+        if (!opt.dataset.baseLabel) opt.dataset.baseLabel = opt.textContent;
+        const val = opt.value;
+        let allowed = true;
+        let lockTag = '';
+        if (tier === 'free') {
+          allowed = val === 'olc-auto';
+          lockTag = (val === 'olc-ultra-high' || val === 'olc-codex-high') ? ' (Max)' : ' (Pro)';
+        } else if (tier === 'pro') {
+          allowed = val !== 'olc-ultra-high' && val !== 'olc-codex-high';
+          lockTag = ' (Max)';
+        }
+        opt.disabled = !allowed;
+        opt.textContent = allowed ? opt.dataset.baseLabel : `${opt.dataset.baseLabel}${lockTag}`;
+      });
+      if (modelSelect.selectedOptions[0]?.disabled) modelSelect.value = 'olc-auto';
+    }
+    syncOverlayModelAccess();
+
+    function setScreen(base64, size) {
+      currentScreenBase64 = base64;
+      if (size) currentScreenSize = size;
+      if (base64) thumb.src = 'data:image/png;base64,' + base64;
+    }
+
+    if (window.olcDesktop) {
+      window.olcDesktop.onOverlayShown((data) => {
+        syncOverlayModelAccess();
+        if (data?.shortcut) document.getElementById('shortcutLabel').textContent = data.shortcut;
+        setScreen(data?.screenshotBase64, data?.screenSize);
+        promptInput.focus();
+      });
+    }
+
+    document.getElementById('recaptureBtn').onclick = async () => {
+      if (!window.olcDesktop) return;
+      try {
+        const snap = await window.olcDesktop.captureScreen({ hideMain: false });
+        setScreen(snap.imageBase64, { width: snap.width, height: snap.height });
+      } catch (err) {
+        outputBox.textContent = 'Screen capture failed: ' + err.message;
+      }
+    };
+
+    document.getElementById('closeBtn').onclick = () => window.olcDesktop?.hideOverlay();
+    document.getElementById('fullBtn').onclick = () => {
+      window.olcDesktop?.openMainWindow();
+      window.olcDesktop?.hideOverlay();
+    };
+
+    async function sendOverlayPrompt() {
+      const text = promptInput.value.trim();
+      if (!text) return;
+      promptInput.value = '';
+      outputBox.textContent = 'Working...';
+      try {
+        // Refresh screen silently right before running if we want fresh view
+        if (window.olcDesktop) {
+          try {
+            const fresh = await window.olcDesktop.captureScreen({ hideMain: false });
+            setScreen(fresh.imageBase64, { width: fresh.width, height: fresh.height });
+          } catch (_) {}
+        }
+
+        let user = null;
+        try { user = JSON.parse(localStorage.getItem('olc_user') || 'null'); } catch (_) {}
+        const res = await window.olcDesktop.runPrompt({
+          userEmail: user?.email || null,
+          modelId: modelSelect.value,
+          mode: 'overlay',
+          executeActions: true,
+          screenshotBase64: currentScreenBase64,
+          screenSize: currentScreenSize,
+          messages: [{ role: 'user', content: text }]
+        });
+        if (!res.ok) {
+          outputBox.textContent = res.error || 'Request failed';
+          return;
+        }
+        outputBox.textContent = res.text || 'Done.';
+      } catch (err) {
+        outputBox.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    document.getElementById('copyOverlayBtn').onclick = () => {
+      navigator.clipboard?.writeText(outputBox.textContent || '');
+      const btn = document.getElementById('copyOverlayBtn');
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy Output'; }, 1400);
+    };
+
+    document.getElementById('sendBtn').onclick = sendOverlayPrompt;
+    promptInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendOverlayPrompt();
+      } else if (e.key === 'Escape') {
+        window.olcDesktop?.hideOverlay();
+      }
+    });
+  </script>
+</body>
+</html>

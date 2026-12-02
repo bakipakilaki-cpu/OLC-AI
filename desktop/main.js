@@ -1,0 +1,355 @@
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, Tray, Menu, nativeImage, dialog, desktopCapturer, session } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const osControl = require('./os-control');
+
+// Boot embedded local API & bridge server (works in both dev and packaged .dmg/.exe/.AppImage)
+const packagedServer = path.join(process.resourcesPath || '', 'server', 'index.js');
+const devServer = path.join(__dirname, '..', 'server', 'index.js');
+require(fs.existsSync(packagedServer) ? packagedServer : devServer);
+
+let mainWindow = null;
+let overlayWindow = null;
+let tray = null;
+let activeShortcut = process.platform === 'darwin' ? 'Command+Shift+S' : 'Super+Shift+S';
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function captureDesktopCleanly(hideMain = false) {
+  const mainWasVisible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible();
+  const overlayWasVisible = overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible();
+
+  if (overlayWasVisible) overlayWindow.hide();
+  if (hideMain && mainWasVisible) mainWindow.hide();
+  if (overlayWasVisible || (hideMain && mainWasVisible)) {
+    await sleep(160);
+  }
+
+  let snap = null;
+  try {
+    const primary = screen.getPrimaryDisplay();
+    const { width, height } = primary.size;
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width, height }
+    });
+    if (sources && sources.length > 0 && !sources[0].thumbnail.isEmpty()) {
+      const png = sources[0].thumbnail.toPNG();
+      snap = {
+        imageBase64: png.toString('base64'),
+        mimeType: 'image/png',
+        width,
+        height
+      };
+    }
+  } catch (_) {}
+
+  if (!snap) {
+    try {
+      snap = await osControl.captureScreen();
+    } catch (err) {
+      if (hideMain && mainWasVisible && mainWindow && !mainWindow.isDestroyed()) mainWindow.show();
+      if (overlayWasVisible && overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.show();
+      throw err;
+    }
+  }
+
+  if (hideMain && mainWasVisible && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+  }
+  if (overlayWasVisible && overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.show();
+  }
+  return snap;
+}
+
+function createMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+    mainWindow.focus();
+    return;
+  }
+
+  mainWindow = new BrowserWindow({
+    width: 1260,
+    height: 820,
+    minWidth: 920,
+    minHeight: 620,
+    title: 'OLC Desktop',
+    backgroundColor: '#131417',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 14, y: 14 },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  mainWindow.loadFile(path.join(__dirname, 'app.html'));
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+function createOverlayWindow() {
+  if (overlayWindow && !overlayWindow.isDestroyed()) return overlayWindow;
+
+  const display = screen.getPrimaryDisplay();
+  const { width } = display.workAreaSize;
+  const winW = 660;
+  const winH = 340;
+
+  overlayWindow = new BrowserWindow({
+    width: winW,
+    height: winH,
+    x: Math.round((width - winW) / 2),
+    y: 42,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: true,
+    show: false,
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlayWindow.loadFile(path.join(__dirname, 'mini-overlay.html'));
+  return overlayWindow;
+}
+
+async function toggleOverlay() {
+  const win = createOverlayWindow();
+  if (win.isVisible()) {
+    win.hide();
+    return;
+  }
+
+  let snap = null;
+  try {
+    snap = await captureDesktopCleanly(false);
+  } catch (_) {}
+
+  const display = screen.getPrimaryDisplay();
+  const { width } = display.workAreaSize;
+  win.setPosition(Math.round((width - 660) / 2), 42);
+  win.show();
+  win.focus();
+  win.webContents.send('olc:overlay-shown', {
+    shortcut: process.platform === 'darwin' ? 'Cmd + Shift + S' : 'Win + Shift + S',
+    screenSize: snap ? { width: snap.width, height: snap.height } : display.size,
+    screenshotBase64: snap ? snap.imageBase64 : null
+  });
+}
+
+function registerShortcuts() {
+  const primary = process.platform === 'darwin' ? 'Command+Shift+S' : 'Super+Shift+S';
+  let ok = globalShortcut.register(primary, toggleOverlay);
+  if (!ok && process.platform !== 'darwin') {
+    activeShortcut = 'Alt+Shift+S';
+    ok = globalShortcut.register(activeShortcut, toggleOverlay);
+  } else {
+    activeShortcut = primary;
+  }
+}
+
+function createTray() {
+  const icon = nativeImage.createEmpty();
+  tray = new Tray(icon);
+  tray.setTitle('OLC');
+  tray.setToolTip(`OLC Desktop (${activeShortcut})`);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: `Quick Overlay (${activeShortcut})`, click: toggleOverlay },
+      { label: 'Open OLC Desktop', click: createMainWindow },
+      { type: 'separator' },
+      { label: 'Quit OLC Desktop', click: () => app.quit() }
+    ])
+  );
+}
+
+ipcMain.handle('olc:capture-screen', async (_e, opts = {}) => {
+  return captureDesktopCleanly(Boolean(opts?.hideMain));
+});
+
+ipcMain.handle('olc:select-folder', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory', 'createDirectory'],
+    title: 'Select Coding Workspace Folder'
+  });
+  if (res.canceled || !res.filePaths.length) return { canceled: true };
+  return { canceled: false, path: res.filePaths[0] };
+});
+
+ipcMain.handle('olc:list-files', async (_e, { cwd, subDir }) => {
+  return osControl.listFiles(cwd, subDir || '.');
+});
+
+ipcMain.handle('olc:read-file', async (_e, { cwd, filePath }) => {
+  return osControl.readFolderFile(cwd, filePath);
+});
+
+ipcMain.handle('olc:execute-actions', async (_e, { actions, cwd }) => {
+  const list = Array.isArray(actions) ? actions : [actions];
+  const results = [];
+  for (const act of list) {
+    results.push(await osControl.executeAction(act, { cwd }));
+  }
+  return results;
+});
+
+ipcMain.handle('olc:undo-action', async (_e, backupId) => {
+  return osControl.undoFileAction(backupId);
+});
+
+ipcMain.handle('olc:run-terminal', async (_e, { command, cwd }) => {
+  const os = require('os');
+  const cmd = String(command || '').trim();
+  const baseCwd = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
+  if (/^cd(\s+.*)?$/i.test(cmd)) {
+    const target = cmd.replace(/^cd\s*/i, '').trim() || os.homedir();
+    const expanded = target.startsWith('~') ? path.join(os.homedir(), target.slice(1)) : target;
+    const nextDir = path.resolve(baseCwd, expanded);
+    if (!fs.existsSync(nextDir) || !fs.statSync(nextDir).isDirectory()) {
+      return { ok: false, error: `Directory not found: ${nextDir}`, cwd: baseCwd };
+    }
+    return { ok: true, stdout: `Changed directory to ${nextDir}`, stderr: '', cwd: nextDir };
+  }
+  try {
+    const out = await osControl.runCommand(cmd, baseCwd);
+    return { ok: true, stdout: out.stdout, stderr: out.stderr, cwd: out.cwd || baseCwd };
+  } catch (err) {
+    return { ok: false, error: err.message, cwd: baseCwd };
+  }
+});
+
+ipcMain.handle('olc:write-file', async (_e, { cwd, filePath, content }) => {
+  try {
+    return osControl.writeFolderFile(cwd, filePath, content ?? '', false);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('olc:save-md', async (_e, { defaultName, content, cwd }) => {
+  const os = require('os');
+  const startDir = cwd && fs.existsSync(cwd) ? cwd : path.join(os.homedir(), 'Downloads');
+  const res = await dialog.showSaveDialog(mainWindow, {
+    defaultPath: path.join(startDir, defaultName || 'olc.md'),
+    filters: [{ name: 'Markdown', extensions: ['md'] }, { name: 'All Files', extensions: ['*'] }]
+  });
+  if (res.canceled || !res.filePath) return { canceled: true };
+  fs.writeFileSync(res.filePath, String(content || ''), 'utf8');
+  return { ok: true, filePath: res.filePath };
+});
+
+function getExtensionsDir() {
+  const os = require('os');
+  const dir = path.join(os.homedir(), '.olc-desktop', 'extensions');
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+ipcMain.handle('olc:extensions-list', async () => {
+  const dir = getExtensionsDir();
+  const regPath = path.join(dir, 'registry.json');
+  if (!fs.existsSync(regPath)) return { ok: true, extensions: [] };
+  try {
+    return { ok: true, extensions: JSON.parse(fs.readFileSync(regPath, 'utf8')) };
+  } catch (_) {
+    return { ok: true, extensions: [] };
+  }
+});
+
+ipcMain.handle('olc:extensions-save', async (_e, extensions) => {
+  const dir = getExtensionsDir();
+  fs.writeFileSync(path.join(dir, 'registry.json'), JSON.stringify(extensions || [], null, 2), 'utf8');
+  return { ok: true, dir };
+});
+
+ipcMain.handle('olc:extensions-search-openvsx', async (_e, query) => {
+  try {
+    const q = encodeURIComponent(String(query || '').trim() || 'theme');
+    const resp = await fetch(`https://open-vsx.org/api/-/search?query=${q}&size=8`, {
+      signal: AbortSignal.timeout(8000)
+    });
+    const data = await resp.json().catch(() => ({}));
+    const list = (data.extensions || []).map((ext) => ({
+      id: `${ext.namespace}.${ext.name}`,
+      name: ext.displayName || ext.name,
+      author: ext.namespace,
+      version: ext.version || '1.0.0',
+      description: ext.description || 'VS Code / OpenVSX Extension',
+      source: 'openvsx',
+      downloadUrl: ext.files?.download || null
+    }));
+    return { ok: true, extensions: list };
+  } catch (err) {
+    return { ok: false, error: err.message, extensions: [] };
+  }
+});
+
+ipcMain.handle('olc:run-prompt', async (_e, payload) => {
+  try {
+    const resp = await fetch('http://127.0.0.1:47820/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const raw = await resp.text();
+    try {
+      return JSON.parse(raw);
+    } catch (_) {
+      return { ok: false, error: raw || `Server HTTP ${resp.status}` };
+    }
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Local server unavailable' };
+  }
+});
+
+ipcMain.on('olc:hide-overlay', () => {
+  if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.hide();
+});
+
+ipcMain.on('olc:open-main', () => {
+  createMainWindow();
+});
+
+app.whenReady().then(() => {
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    if (permission === 'media' || permission === 'audioCapture' || permission === 'microphone') {
+      return callback(true);
+    }
+    callback(true);
+  });
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+    if (permission === 'media' || permission === 'audioCapture' || permission === 'microphone') return true;
+    return true;
+  });
+
+  createMainWindow();
+  createOverlayWindow();
+  registerShortcuts();
+  if (process.platform === 'darwin') createTray();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+  });
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

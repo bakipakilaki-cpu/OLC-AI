@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "olc-ai-desktop"
+  },
+  "targets": {
+    "olc-ai-desktop": {
+      "hosting": {
+        "olcai": [
+          "olcai"
+        ]
+      }
+    }
+  }
+}

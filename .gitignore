@@ -1,0 +1,11 @@
+node_modules/
+.env
+desktop/config.local.json
+dist/
+build/
+server/data/
+android/android/build/
+android/android/.gradle/
+.DS_Store
+*.log
+.firebase/

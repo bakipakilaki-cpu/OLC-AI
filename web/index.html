@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OLC — Chat, Voice &amp; OLC Desktop</title>
+  <meta name="theme-color" content="#3b82f6" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/enhancements.css" />
+</head>
+<body>
+  <!-- LOGIN-FIRST GATE -->
+  <div class="auth-gate" id="authGate">
+    <div class="auth-card">
+      <div class="auth-logo-row">
+        <img src="/icon.svg" alt="OLC" width="46" height="46" />
+        <div>
+          <div class="brand-name" style="font-size:18px;">OLC AI</div>
+          <div class="brand-sub">olcai.web.app</div>
+        </div>
+      </div>
+
+      <h1 id="authGateTitle">Welcome back</h1>
+      <p class="muted-text" id="authGateSub">Sign in to access OLC Chat, Photo Studio, Voice Mode &amp; Remote Laptop.</p>
+
+      <div class="auth-tabs" role="tablist">
+        <button type="button" class="auth-tab active" id="tabSignIn" data-auth-mode="login">Sign In</button>
+        <button type="button" class="auth-tab" id="tabRegister" data-auth-mode="register">Create Account</button>
+      </div>
+
+      <button class="google-soon-btn" id="googleSoonBtn" type="button">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/>
+        </svg>
+        <span>Continue with Google</span>
+      </button>
+
+      <div class="auth-divider"><span>or with email</span></div>
+
+      <form class="form-stack" id="authGateForm" onsubmit="return false;">
+        <label id="gateNameWrap" class="hidden">Full Name
+          <input type="text" id="gateName" placeholder="Your name" autocomplete="name" />
+        </label>
+        <label>Email
+          <input type="email" id="gateEmail" placeholder="you@example.com" autocomplete="email" required />
+        </label>
+        <label>Password
+          <div class="pass-input-wrap">
+            <input type="password" id="gatePassword" placeholder="Enter password (min 4 chars)" autocomplete="current-password" required />
+            <button type="button" class="pass-eye-btn" id="gateTogglePass" aria-label="Show password">Show</button>
+          </div>
+        </label>
+        <div id="gatePassStrengthWrap" class="pass-strength-wrap hidden">
+          <div class="pass-strength-bar"><div class="pass-strength-fill" id="gatePassStrengthFill"></div></div>
+          <span id="gatePassStrengthText" class="muted-text" style="font-size:11px;">Password strength</span>
+        </div>
+        <label id="gateConfirmWrap" class="hidden">Confirm Password
+          <input type="password" id="gateConfirmPassword" placeholder="Re-enter password" autocomplete="new-password" />
+        </label>
+        <div class="auth-meta-row" id="gateMetaRow">
+          <label class="auth-check">
+            <input type="checkbox" id="gateRemember" checked />
+            <span>Keep me signed in</span>
+          </label>
+          <button type="button" class="link-btn" id="gateForgotBtn">Forgot password?</button>
+        </div>
+        <button type="submit" class="btn-primary full-btn" id="gateSubmitBtn">Sign In</button>
+        <div id="gateFeedback" class="feedback-line"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PUBLIC SHARED CHAT VIEW (NO LOGIN REQUIRED: olcai.web.app/#share/<id>) -->
+  <div class="auth-gate hidden" id="sharedChatView" style="align-items:flex-start;padding-top:32px;">
+    <div class="card" style="width:100%;max-width:820px;display:flex;flex-direction:column;gap:14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="/icon.svg" alt="OLC" width="32" height="32" style="border-radius:8px;" />
+          <div>
+            <strong id="sharedChatTitle">Shared OLC Chat</strong>
+            <div class="muted-text" style="font-size:12px;">Public read-only snapshot · No account needed</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn-secondary" id="sharedContinueBtn">Continue This Chat</button>
+          <button type="button" class="btn-primary" id="sharedOpenOlcBtn">Open OLC AI</button>
+        </div>
+      </div>
+      <div id="sharedChatFeed" class="gpt-thread" style="max-height:70vh;overflow-y:auto;padding:4px 0;"></div>
+    </div>
+  </div>
+
+  <!-- MAIN AUTHENTICATED APP -->
+  <div class="app-root hidden" id="mainAppShell">
+    <header class="topbar">
+      <div class="brand-group" data-nav="workspace">
+        <img src="/icon.svg" alt="OLC" width="32" height="32" style="border-radius:8px;" />
+        <div>
+          <div class="brand-name">OLC</div>
+          <div class="brand-sub">olcai.web.app</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Primary navigation">
+        <button class="nav-btn active" data-tab="workspace">Chat</button>
+        <button class="nav-btn" data-tab="remote" id="remoteNavTab">Remote</button>
+        <button class="nav-btn" data-tab="downloads">Downloads &amp; Plans</button>
+        <button class="nav-btn" data-tab="account">Account Settings</button>
+        <button class="nav-btn hidden" data-tab="admin" id="adminNavTab">Admin</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <div class="bridge-pill" id="dbStatusPill" title="Database connection">
+          <span class="status-dot"></span>
+          <span id="dbStatusText">Database Ready</span>
+        </div>
+        <button class="btn-outline" id="headerAccountBtn">Account</button>
+      </div>
+    </header>
+
+    <!-- VIEW 1: CHATGPT-STYLE CHAT + VOICE + UPLOADS (NO SCREEN CAPTURE ON WEB) -->
+    <main class="view active" id="view-workspace">
+      <div class="chatgpt-web-shell">
+        <div class="gpt-sidebar-backdrop" id="wsSidebarBackdrop"></div>
+        <aside class="gpt-sidebar" id="wsSidebar">
+          <div class="gpt-sidebar-head">
+            <button class="gpt-new-btn" id="newChatBtn">+ New chat</button>
+            <button type="button" class="gpt-drawer-close" id="wsDrawerCloseBtn" aria-label="Close sidebar">&times;</button>
+          </div>
+
+          <div class="gpt-group gpt-recents-wrap">
+            <div class="gpt-label">SAVED CHATS</div>
+            <input type="search" id="webChatSearch" placeholder="Search chats..." style="width:100%;margin:4px 0 8px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12.5px;" />
+            <div class="gpt-recents" id="webChatList"></div>
+          </div>
+
+          <div class="gpt-desktop-callout">
+            <strong>OLC Desktop App</strong>
+            <p>Web chat cannot see your screen. Download <strong>OLC Desktop</strong> for screen vision, auto-clicks, and folder coding.</p>
+            <button class="btn-secondary full-btn" id="jumpDownloadsBtn">Download App</button>
+          </div>
+
+          <div class="gpt-quota-box" id="wsQuotaBox">
+            <div class="gpt-quota-top">
+              <span id="wsQuotaLabel">Daily Quota</span>
+              <span class="mono-meta" id="wsQuotaCount">0 / 25</span>
+            </div>
+            <div class="gpt-quota-bar"><div class="gpt-quota-fill" id="wsQuotaFill" style="width:0%"></div></div>
+          </div>
+
+          <button class="gpt-user-pill" id="sidebarProfileBtn" style="text-align:left;background:transparent;border:none;cursor:pointer;">
+            <div id="wsSubBox">Account</div>
+          </button>
+        </aside>
+
+        <section class="gpt-main">
+          <div class="gpt-topbar">
+            <div class="gpt-topbar-left">
+              <button type="button" class="gpt-menu-btn" id="wsMenuBtn" aria-label="Toggle chat sidebar">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M3 6h18M3 12h18M3 18h18"></path>
+                </svg>
+              </button>
+              <span style="font-weight:600;font-size:13.5px;">OLC Chat</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <select id="webThemeSelect" class="gpt-model-select composer-model-select" title="Theme">
+                <option value="dark">Dark</option>
+                <option value="amoled">AMOLED</option>
+                <option value="midnight">Midnight</option>
+                <option value="light">Light</option>
+              </select>
+              <button type="button" class="btn-ghost mini-btn" id="webExportMdBtn" title="Download chat as olc.md">olc.md</button>
+              <button type="button" class="btn-ghost mini-btn" id="webShareChatBtn" title="Share public link (no login required)">Share</button>
+              <span class="web-privacy-chip">Web Mode · Chats saved &amp; learning enabled</span>
+            </div>
+          </div>
+
+          <div class="gpt-thread" id="chatFeed">
+            <div class="gpt-welcome" id="webWelcome">
+              <img src="/icon.svg" alt="OLC" width="52" height="52" style="border-radius:14px;" />
+              <h1>What can I help with?</h1>
+              <div class="gpt-starters">
+                <button class="gpt-starter" data-prompt="Generate a photo of a futuristic neon Tokyo street at night in rain">Generate a photo</button>
+                <button class="gpt-starter" data-prompt="Write a clean REST API endpoint in Node.js">Write Node.js code</button>
+                <button class="gpt-starter" data-prompt="Help me debug a complex logical problem step by step">Solve a logic problem</button>
+                <button class="gpt-starter" data-prompt="Remember that I prefer clean TypeScript and concise answers.">Teach OLC my style</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="gpt-composer-dock">
+            <div class="gpt-pill-composer">
+              <div class="upload-chips hidden" id="webUploadChips"></div>
+              <div class="queued-bar hidden" id="webQueueBar"></div>
+              <textarea id="wsPromptInput" rows="1" placeholder="Message OLC..."></textarea>
+              <div class="gpt-composer-foot">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <input type="file" id="webFileInput" multiple class="hidden" accept="image/*,.txt,.md,.js,.ts,.tsx,.jsx,.py,.json,.html,.css,.sql,.sh,.yaml,.yml" />
+                  <button class="circle-plus-btn" id="webUploadBtn" title="Upload files or images (or type /upload)">+</button>
+                  <button type="button" class="btn-ghost mini-btn" id="webSearchToggleBtn" title="Toggle live web search">Web Search</button>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <select id="wsModelSelect" class="gpt-model-select composer-model-select" title="Select model">
+                    <option value="olc-auto">OLC Auto</option>
+                    <option value="olc-smart-standard">OLC Smart · Standard</option>
+                    <option value="olc-smart-high">OLC Smart · High</option>
+                    <option value="olc-fast-low">OLC Fast · Low</option>
+                    <option value="olc-fast-standard">OLC Fast · Standard</option>
+                    <option value="olc-fast-high">OLC Fast · High</option>
+                    <option value="olc-ultra-standard">OLC Ultra · Standard</option>
+                    <option value="olc-ultra-high">OLC Ultra · High</option>
+                    <option value="olc-codex-standard">OLC Codex · Standard</option>
+                    <option value="olc-codex-high">OLC Codex · High</option>
+                  </select>
+                  <button class="voice-launch-btn" id="webVoiceBtn" title="Speak with OLC (5 Voices)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"></path>
+                    </svg>
+                  </button>
+                  <button class="gpt-send-btn" id="wsSendBtn" title="Send">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                      <path d="M12 19V5M5 12l7-7 7 7"></path>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- VIEW: REMOTE DESKTOP -->
+    <main class="view" id="view-remote">
+      <section class="section">
+        <div class="remote-tab-head">
+          <div>
+            <h2>Remote Desktop &amp; Folder Control</h2>
+            <p class="muted-text">See your online laptops, browse folders, run commands, capture screens, and chat with full desktop access.</p>
+          </div>
+          <button type="button" class="btn-secondary" id="rtRefreshDevicesBtn">↻ Refresh Devices</button>
+        </div>
+
+        <div id="remoteTabDevices" class="remote-cards-grid"></div>
+
+        <div id="remoteTabExplorer" class="remote-explorer-panel hidden">
+          <div class="remote-explorer-top">
+            <div>
+              <strong id="rtSelectedName">Connected Device</strong>
+              <div id="rtPath" class="remote-path-label">~</div>
+            </div>
+            <div class="remote-explorer-btns">
+              <button type="button" class="btn-secondary" id="rtUpBtn">⬆ Up</button>
+              <button type="button" class="btn-secondary" id="rtRefreshBtn">↻</button>
+              <button type="button" class="btn-secondary" id="rtSetCwdBtn">Use This Folder</button>
+              <input type="file" id="rtUploadInput" multiple class="hidden" />
+              <button type="button" class="btn-secondary" id="rtUploadBtn" title="Upload files into active remote folder (or type /upload)">⬆ Upload</button>
+              <button type="button" class="btn-secondary" id="rtCaptureBtn">See Screen</button>
+              <button type="button" class="btn-primary" id="rtOpenChatBtn">Chat on Device</button>
+            </div>
+          </div>
+
+          <div class="remote-explorer-grid">
+            <div class="remote-explorer-col">
+              <div class="gpt-label">FOLDERS &amp; FILES</div>
+              <div id="rtEntries" class="rt-entries-list"></div>
+            </div>
+            <div class="remote-explorer-col">
+              <div class="gpt-label">RUN COMMAND ON DEVICE</div>
+              <div class="rt-cmd-row">
+                <input type="text" id="rtCmdInput" placeholder="e.g. ls -la, git status, npm test" />
+                <button type="button" class="btn-primary" id="rtCmdRunBtn">Run</button>
+              </div>
+              <pre id="rtCmdOutput" class="rt-cmd-output hidden"></pre>
+              <div id="rtScreenWrap" class="rt-screen-wrap hidden">
+                <div class="gpt-label" style="margin-top:10px;">LAPTOP SCREEN</div>
+                <img id="rtScreenImg" alt="Remote screen" />
+              </div>
+            </div>
+          </div>
+
+          <div class="rt-chat-panel" id="rtChatPanel">
+            <div class="rt-chat-head">
+              <div>
+                <div class="gpt-label" style="margin:0;">REMOTE DEVICE CHAT</div>
+                <div class="muted-text" style="font-size:12px;">Chat directly with your connected device. Type <code>/upload</code> to upload files into the active folder.</div>
+              </div>
+              <select id="rtModelSelect" class="gpt-model-select composer-model-select" title="Select model for remote device">
+                <option value="olc-auto">OLC Auto</option>
+                <option value="olc-smart-standard">OLC Smart · Standard</option>
+                <option value="olc-smart-high">OLC Smart · High</option>
+                <option value="olc-fast-low">OLC Fast · Low</option>
+                <option value="olc-fast-standard">OLC Fast · Standard</option>
+                <option value="olc-fast-high">OLC Fast · High</option>
+                <option value="olc-ultra-standard">OLC Ultra · Standard</option>
+                <option value="olc-ultra-high">OLC Ultra · High</option>
+                <option value="olc-codex-standard">OLC Codex · Standard</option>
+                <option value="olc-codex-high">OLC Codex · High</option>
+              </select>
+            </div>
+            <div id="rtChatFeed" class="rt-chat-feed"></div>
+            <div class="upload-chips hidden" id="rtUploadChips"></div>
+            <div class="queued-bar hidden" id="rtQueueBar"></div>
+            <div class="rt-chat-composer">
+              <input type="file" id="rtChatFileInput" multiple class="hidden" accept="image/*,.txt,.md,.js,.ts,.tsx,.jsx,.py,.json,.html,.css,.sql,.sh,.yaml,.yml" />
+              <button type="button" class="circle-plus-btn" id="rtChatUploadBtn" title="Attach file to remote prompt">+</button>
+              <textarea id="rtChatInput" rows="1" placeholder="Message remote device (or type /upload)..."></textarea>
+              <button type="button" class="gpt-send-btn" id="rtChatSendBtn" title="Send to device">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <path d="M12 19V5M5 12l7-7 7 7"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- VIEW 2: DOWNLOADS & PRICING -->
+    <main class="view" id="view-downloads">
+      <section class="section dl-stage-wrap">
+        <div class="dl-stage-grid">
+          <div class="dl-stage-copy">
+            <div class="eyebrow">
+              <span class="pulse-dot"></span>
+              <span>OLC Desktop Live Automation Preview</span>
+            </div>
+            <h2>See your screen. <span class="accent-text">Click &amp; code</span> automatically.</h2>
+            <p>
+              Click a model tier in the interactive preview to see how OLC Desktop combines screen vision, auto-clicking mouse control, and silent workspace commands.
+            </p>
+            <div class="shortcut-strip">
+              <div class="shortcut-chip"><span class="os-tag">macOS</span><code>Cmd + Shift + S</code></div>
+              <div class="shortcut-chip"><span class="os-tag">Windows / Linux</span><code>Win + Shift + S</code></div>
+            </div>
+          </div>
+
+          <div class="hero-stage">
+            <div class="stage-window">
+              <div class="stage-titlebar">
+                <div class="window-dots"><span></span><span></span><span></span></div>
+                <span class="mono-meta">OLC Desktop App · Screen Vision &amp; Auto-Click</span>
+                <span class="badge-live">DESKTOP</span>
+              </div>
+              <div class="stage-canvas">
+                <div class="scan-line"></div>
+                <div class="mini-float-preview">
+                  <div class="mini-float-head">
+                    <span><span class="mini-dot"></span>OLC Mini Overlay (Desktop Only)</span>
+                    <span class="mono-meta" id="demoShortcutTag">Cmd+Shift+S</span>
+                  </div>
+                  <div class="mini-float-prompt" id="demoPromptText">
+                    "Look at my code editor, click Deploy, and run build silently"
+                  </div>
+                  <div class="mini-float-models" role="tablist" aria-label="Demo model scenarios">
+                    <button type="button" class="model-tag active" data-demo-tier="high">OLC Smart · High</button>
+                    <button type="button" class="model-tag" data-demo-tier="standard">OLC Smart · Standard</button>
+                    <button type="button" class="model-tag" data-demo-tier="fast">OLC Fast 1.0.0</button>
+                  </div>
+                </div>
+
+                <div class="mock-desktop-grid">
+                  <div class="mock-editor">
+                    <div class="mock-line w-80"></div>
+                    <div class="mock-line w-60"></div>
+                    <div class="mock-line w-90 accent"></div>
+                    <div class="mock-line w-50"></div>
+                  </div>
+                  <div class="mock-target-btn" id="demoTargetBtn">Deploy to olcai.web.app</div>
+                </div>
+
+                <div class="mock-terminal">
+                  <span class="term-prompt">$</span> <span id="demoTermCmd">silent exec: npm run build</span>
+                  <div class="term-out" id="demoTermOut">✔ auto-clicked target · ✔ completed silently</div>
+                </div>
+
+                <div class="ai-cursor" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="#3b82f6" stroke="#ffffff" stroke-width="1.5">
+                    <path d="M4 3l7.5 17 2.6-6.2L20 11 4 3z"></path>
+                  </svg>
+                  <span class="cursor-label">OLC Cursor</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <h2>Download OLC Desktop</h2>
+            <p class="muted-text">Screen vision (<kbd id="heroShortcutKbd">Cmd + Shift + S</kbd>), auto-clicks, coding folder workspace, and silent commands.</p>
+          </div>
+          <span class="mono-meta">Detected OS: <strong id="detectedOsName">macOS</strong></span>
+        </div>
+
+        <div class="grid-4 download-grid">
+          <article class="card download-card" data-os="mac">
+            <h3>macOS</h3>
+            <p>Native `.dmg` installer. Shortcut: <code>Cmd + Shift + S</code></p>
+            <div class="dl-meta"><span>Apple Silicon &amp; Universal</span><span>v1.0.0</span></div>
+            <button class="btn-primary full-btn download-action" data-platform="mac">Download .dmg</button>
+          </article>
+
+          <article class="card download-card" data-os="win">
+            <h3>Windows</h3>
+            <p>Windows `.exe` installer &amp; portable. Shortcut: <code>Win + Shift + S</code></p>
+            <div class="dl-meta"><span>Windows 10 / 11 (x64 &amp; ARM64)</span><span>v1.0.0</span></div>
+            <button class="btn-primary full-btn download-action" data-platform="win">Download .exe</button>
+          </article>
+
+          <article class="card download-card" data-os="linux">
+            <h3>Linux</h3>
+            <p>Universal `.AppImage` build. Shortcut: <code>Win + Shift + S</code></p>
+            <div class="dl-meta"><span>AppImage (chmod +x)</span><span>v1.0.0</span></div>
+            <button class="btn-primary full-btn download-action" data-platform="linux">Download .AppImage</button>
+          </article>
+
+          <article class="card download-card" data-os="android">
+            <h3>Android (OLC Phone)</h3>
+            <p>Native Android `.apk` app for OLC Chat, Voice, Coding &amp; Remote Control.</p>
+            <div class="dl-meta"><span>OLC-Phone-1.0.0.apk</span><span>Android 10+</span></div>
+            <button class="btn-primary full-btn download-action" data-platform="android">Download OLC Phone (.apk)</button>
+          </article>
+
+          <article class="card download-card" data-os="ios">
+            <h3>iOS (PWA)</h3>
+            <p>Installable Safari Web App (PWA) for iPhone &amp; iPad.</p>
+            <div class="dl-meta"><span>Safari -&gt; Add to Home Screen</span><span>iOS / iPadOS</span></div>
+            <button class="btn-primary full-btn download-action" data-platform="ios">Install iOS PWA</button>
+          </article>
+        </div>
+
+        <details class="card setup-guide">
+          <summary>
+            <span>First-Time Install &amp; OS Permissions Guide</span>
+            <span class="mono-meta">macOS · Windows · Linux · Android</span>
+          </summary>
+          <div class="setup-guide-grid">
+            <div>
+              <strong>macOS (.dmg)</strong>
+              <p>Drag OLC Desktop to Applications. To enable screen vision and auto-click, allow <em>Screen Recording</em> &amp; <em>Accessibility</em> in System Settings &rarr; Privacy &amp; Security.</p>
+            </div>
+            <div>
+              <strong>Windows (.exe)</strong>
+              <p>Run the installer. If Windows reserves <code>Win + Shift + S</code>, OLC automatically binds <code>Alt + Shift + S</code> for the mini-overlay.</p>
+            </div>
+            <div>
+              <strong>Linux (.AppImage)</strong>
+              <p>Run <code>chmod +x OLC-Desktop-*.AppImage &amp;&amp; ./OLC-Desktop-*.AppImage</code>. X11 &amp; Wayland portal capture supported.</p>
+            </div>
+            <div>
+              <strong>Android &amp; PWA</strong>
+              <p>Tap <em>Install Android / PWA</em> above or Chrome menu &rarr; <em>Install App</em> for instant mobile Chat, Voice &amp; Coding.</p>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <h2>OLC Web vs. OLC Desktop</h2>
+            <p class="muted-text">Use Web Chat &amp; Voice anywhere, or pair with OLC Desktop for OS screen vision and mouse control.</p>
+          </div>
+        </div>
+        <div class="card compare-card">
+          <div class="table-wrap">
+            <table class="data-table compare-table">
+              <thead>
+                <tr>
+                  <th>Capability</th>
+                  <th>OLC Web / PWA</th>
+                  <th>OLC Desktop App</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>OLC Fast 1.0.0 &amp; OLC Smart Chat</td>
+                  <td><span class="cmp-yes">Included</span></td>
+                  <td><span class="cmp-yes">Included</span></td>
+                </tr>
+                <tr>
+                  <td>Voice Mode (5 Voices) &amp; File Uploads</td>
+                  <td><span class="cmp-yes">Included</span></td>
+                  <td><span class="cmp-yes">Included</span></td>
+                </tr>
+                <tr>
+                  <td>Workspace Folder Coding</td>
+                  <td><span class="cmp-no">Single-file uploads</span></td>
+                  <td><span class="cmp-yes">Full Project Folders</span></td>
+                </tr>
+                <tr>
+                  <td>Global Shortcut Mini-Overlay</td>
+                  <td><span class="cmp-no">Browser tab only</span></td>
+                  <td><span class="cmp-yes">Cmd / Win + Shift + S</span></td>
+                </tr>
+                <tr>
+                  <td>Live Screen Vision &amp; Auto-Click Mouse</td>
+                  <td><span class="cmp-no">Disabled in Browser</span></td>
+                  <td><span class="cmp-yes">On-Demand Capture</span></td>
+                </tr>
+                <tr>
+                  <td>Silent Background Commands</td>
+                  <td><span class="cmp-no">Browser Sandboxed</span></td>
+                  <td><span class="cmp-yes">Local OS Execution</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <h2>Plans &amp; ByteStore Activation</h2>
+            <p class="muted-text">Paid codes are purchased exclusively on <strong>bytestore.web.app</strong>.</p>
+          </div>
+          <a class="btn-primary" href="https://bytestore.web.app" target="_blank" rel="noopener noreferrer">Buy Code on ByteStore</a>
+        </div>
+
+        <div class="grid-3">
+          <article class="card price-card">
+            <div class="mono-meta">FREE STARTER</div>
+            <div class="price-amt">€0<span>/forever</span></div>
+            <ul class="spec-list">
+              <li>25 messages / day</li>
+              <li>Voice Mode (5 voices) &amp; file uploads</li>
+              <li>5 desktop screen captures / day</li>
+            </ul>
+          </article>
+
+          <article class="card price-card featured">
+            <div class="mono-meta">OLC PRO</div>
+            <div class="price-amt">€5<span>/month</span></div>
+            <ul class="spec-list">
+              <li>400 messages / day</li>
+              <li>Full OLC Desktop screen &amp; mouse control</li>
+              <li>Saved database chats &amp; learned memory</li>
+            </ul>
+          </article>
+
+          <article class="card price-card">
+            <div class="mono-meta">OLC MAX</div>
+            <div class="price-amt">€15<span>/month</span></div>
+            <ul class="spec-list">
+              <li>2,500 messages / day</li>
+              <li>Unlimited desktop screen captures</li>
+              <li>Priority OLC Smart · High reasoning</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" id="faq-section">
+        <div class="section-head">
+          <div>
+            <h2>Privacy, Security &amp; FAQ</h2>
+            <p class="muted-text">Built so you stay in full control of screen access, keys, and subscriptions.</p>
+          </div>
+        </div>
+        <div class="grid-2 faq-grid">
+          <article class="card faq-card">
+            <h3>Does the website ever see my screen?</h3>
+            <p>No. In browser Web Mode, screen access and mouse automation are completely disabled. Screen capture only runs inside the native OLC Desktop app when you trigger it.</p>
+          </article>
+          <article class="card faq-card">
+            <h3>Where are my chats and memory stored?</h3>
+            <p>Your chats and learned preferences sync automatically to your account database so you can continue any conversation across sessions.</p>
+          </article>
+          <article class="card faq-card">
+            <h3>How do 11-character ByteStore codes work?</h3>
+            <p>Purchase a plan on <strong>bytestore.web.app</strong> to receive an 11-character alphanumeric key, then redeem it under <strong>Account Settings</strong> to unlock Pro or Max limits across Web &amp; Desktop.</p>
+          </article>
+          <article class="card faq-card">
+            <h3>Which model tier should I pick?</h3>
+            <p>Choose <strong>OLC Fast 1.0.0</strong> for instant everyday chat, <strong>OLC Smart · Standard</strong> for balanced coding, or <strong>OLC Smart · High</strong> for complex debugging and precision GUI actions.</p>
+          </article>
+        </div>
+      </section>
+
+      <footer class="site-footer">
+        <div class="footer-inner">
+          <div class="footer-brand">
+            <strong>OLC Desktop &amp; OLC AI</strong>
+            <span class="mono-meta">v1.0.0 · olcai.web.app</span>
+          </div>
+          <div class="footer-links">
+            <button type="button" class="footer-link" data-tab-jump="workspace">Chat</button>
+            <button type="button" class="footer-link" data-tab-jump="account">Account &amp; Redeem</button>
+            <a class="footer-link" href="https://bytestore.web.app" target="_blank" rel="noopener noreferrer">ByteStore Codes</a>
+          </div>
+        </div>
+      </footer>
+    </main>
+
+    <!-- VIEW 3: USER ACCOUNT SETTINGS (PASSWORD, USAGE, MEMORY, REDEEM, DOWNLOAD) -->
+    <main class="view" id="view-account">
+      <section class="section">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-top">
+              <h3>Profile &amp; Usage</h3>
+              <span class="pill pill-std" id="acctPlanPill">FREE</span>
+            </div>
+            <p class="muted-text" id="acctProfileEmail">Signed in user</p>
+            <div class="usage-box">
+              <div class="usage-row">
+                <span>Credits Balance</span>
+                <strong id="usageMsgText">100 Credits</strong>
+              </div>
+              <div class="usage-bar"><div class="usage-fill" id="usageMsgBar" style="width:100%"></div></div>
+            </div>
+            <div class="btn-row" style="margin-top:14px;">
+              <button class="btn-primary" id="profileDownloadBtn">Download OLC Desktop</button>
+              <button class="btn-outline" id="logoutBtn">Sign Out</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Change Password</h3>
+            <p class="muted-text">Update your password stored securely in the OLC database.</p>
+            <div class="form-stack">
+              <label>Current Password
+                <input type="password" id="currPassInput" placeholder="Current password" />
+              </label>
+              <label>New Password
+                <input type="password" id="newPassInput" placeholder="New password (min 4 chars)" />
+              </label>
+              <button class="btn-primary" id="changePassBtn">Update Password</button>
+              <div id="changePassFeedback" class="feedback-line"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-top">
+              <h3>Linked Google Account</h3>
+              <span class="pill pill-std" id="linkedGooglePill">NOT LINKED</span>
+            </div>
+            <p class="muted-text">Link your Google account via OAuth here first so you can use <strong>Continue with Google</strong> on the login screen.</p>
+            <div class="form-stack">
+              <div class="mono-meta" id="linkedGoogleEmailDisplay">No Google account linked</div>
+              <div class="btn-row">
+                <button class="btn-primary" id="linkGoogleBtn">Link with Google OAuth</button>
+                <button class="btn-ghost hidden" id="unlinkGoogleBtn">Unlink</button>
+              </div>
+              <div id="linkGoogleFeedback" class="feedback-line"></div>
+            </div>
+          </div>
+            <div class="card">
+              <h3>Desktop Quick Login (12-Digit Code)</h3>
+              <p class="muted-text">Generate a one-time 12-digit code to sign in to <strong>OLC Desktop</strong> without typing your email or password.</p>
+              <div class="redeem-row" style="margin-top:10px;">
+                <input type="text" id="desktopLoginCodeBox" readonly placeholder="Click Generate..." class="code-input" style="letter-spacing:1.2px;" />
+                <button type="button" class="btn-primary" id="genDesktopCodeBtn">Generate</button>
+                <button type="button" class="btn-ghost" id="copyDesktopCodeBtn">Copy</button>
+              </div>
+              <div id="desktopLoginCodeFeedback" class="feedback-line" style="margin-top:8px;"></div>
+            </div>
+          </div>
+
+        <div class="grid-2" style="margin-top:18px;">
+          <div class="card">
+            <h3>Redeem 11-Character ByteStore / Credit Code</h3>
+            <p class="muted-text">Enter an 11-character code from <strong>bytestore.web.app</strong> to add API credits or upgrade your plan.</p>
+            <div class="redeem-row" style="margin-top:10px;">
+              <input type="text" id="redeemCodeInput" maxlength="11" placeholder="A7K9P2M4X8Q" class="code-input" />
+              <button class="btn-primary" id="redeemBtn">Activate</button>
+            </div>
+            <div id="redeemFeedback" class="feedback-line" style="margin-top:8px;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-top">
+              <h3>Learned Chat Memory</h3>
+              <button class="btn-ghost" id="clearMemoryBtn">Reset Memory</button>
+            </div>
+            <p class="muted-text">OLC automatically learns your preferences and project details across chats for smarter responses.</p>
+            <ul id="memoryList" class="spec-list" style="margin-top:8px;max-height:130px;overflow-y:auto;"></ul>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-top:18px;">
+          <div class="card">
+            <div class="card-top">
+              <h3>OLC Developer API Keys</h3>
+              <span class="pill pill-std" id="apiKeyCountPill">0 / 5 KEYS</span>
+            </div>
+            <p class="muted-text">Create API keys for your own websites &amp; apps. API never stops while you have credits (Admin: unlimited keys &amp; credits).</p>
+            <div class="redeem-row" style="margin-top:10px;">
+              <input type="text" id="newApiKeyName" placeholder="My Website Key" class="code-input" style="text-transform:none;letter-spacing:normal;" />
+              <select id="newApiKeyModel" class="gpt-model-select" style="max-width:160px;">
+                <option value="all">All OLC Models</option>
+                <option value="olc-smart-standard">OLC Smart · Standard</option>
+                <option value="olc-smart-high">OLC Smart · High</option>
+                <option value="olc-fast-standard">OLC Fast · Standard</option>
+                <option value="olc-codex-standard">OLC Codex · Standard</option>
+              </select>
+              <button class="btn-primary" id="createApiKeyBtn">Create Key</button>
+            </div>
+            <div id="apiKeysFeedback" class="feedback-line" style="margin-top:6px;"></div>
+            <div id="apiKeysList" style="margin-top:10px;display:flex;flex-direction:column;gap:8px;max-height:220px;overflow-y:auto;"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-top">
+              <h3>Use OLC API on Your Website</h3>
+              <span class="pill pill-std">POST /v1/chat/completions</span>
+            </div>
+            <p class="muted-text">OpenAI-compatible endpoint. Only stops if your account reaches 0 credits.</p>
+            <pre style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px;font-size:11.5px;overflow-x:auto;margin-top:8px;">fetch('http://127.0.0.1:47820/v1/chat/completions', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer olc_live_YOUR_KEY'
+  },
+  body: JSON.stringify({
+    model: 'olc-smart-standard',
+    messages: [{ role: 'user', content: 'Hello OLC!' }]
+  })
+})</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- VIEW 4: ADMIN ONLY CONSOLE -->
+    <main class="view" id="view-admin">
+      <section class="section">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-top">
+              <h3>11-Character ByteStore Code Generator</h3>
+              <span class="pill pill-high">ADMIN · NO LIMIT</span>
+            </div>
+            <p class="muted-text">Generate any number of 11-letter/number codes, one per line, for <strong>bytestore.web.app</strong>.</p>
+            <div class="form-grid-3">
+              <label>Code Type / Tier
+                <select id="genTier">
+                  <option value="credits">Custom Credit Code</option>
+                  <option value="pro">OLC Pro (+1,000 Credits)</option>
+                  <option value="max">OLC Max (+5,000 Credits)</option>
+                  <option value="infinity">OLC Infinity (No Limit)</option>
+                </select>
+              </label>
+              <label>Custom Credits Amount
+                <input type="number" id="genCreditsAmount" min="1" value="1000" placeholder="e.g. 5000" />
+              </label>
+              <label>Quantity (Lines)
+                <input type="number" id="genCount" min="1" value="10" />
+              </label>
+            </div>
+            <div style="margin-top:8px;">
+              <label style="font-size:12px;">Plan Duration (for Tier codes)
+                <select id="genDuration">
+                  <option value="30">1 Month (30d)</option>
+                  <option value="365">1 Year (365d)</option>
+                  <option value="lifetime">Lifetime</option>
+                </select>
+              </label>
+            </div>
+            <div class="btn-row" style="margin-top:12px;">
+              <button class="btn-primary" id="generateCodesBtn">Generate 11-Char Codes</button>
+              <button class="btn-secondary" id="copyCodesBtn">Copy All Lines</button>
+              <button class="btn-secondary" id="copyRedeemLinksBtn">Copy 1-Click Links</button>
+            </div>
+            <textarea id="generatedCodesBox" class="codes-output" rows="7" readonly placeholder="Generated 11-character codes appear here, one code per line..."></textarea>
+          </div>
+
+          <div class="card">
+            <div class="card-top">
+              <h3>Subscription Controller</h3>
+              <span class="pill pill-std">DATABASE SYNC</span>
+            </div>
+            <p class="muted-text">Control any user's subscription directly in the Realtime Database.</p>
+            <div class="form-stack">
+              <label>User Email
+                <input type="email" id="subTargetEmail" placeholder="customer@example.com" />
+              </label>
+              <div class="form-grid-2">
+                <label>Assign Tier
+                  <select id="subTargetTier">
+                    <option value="free">Free Starter</option>
+                    <option value="pro">OLC Pro</option>
+                    <option value="max">OLC Max</option>
+                    <option value="infinity">OLC Infinity (No Limit)</option>
+                  </select>
+                </label>
+                <label>Duration
+                  <select id="subTargetDuration">
+                    <option value="30">30 Days</option>
+                    <option value="365">365 Days</option>
+                    <option value="lifetime">Lifetime</option>
+                  </select>
+                </label>
+              </div>
+              <button class="btn-primary" id="applySubBtn">Update Subscription</button>
+              <div class="redeem-row" style="margin-top:10px;">
+                <input type="number" id="adminCreditsAmount" min="0" value="1000" class="code-input" style="text-transform:none;letter-spacing:normal;" placeholder="Credits amount" />
+                <button type="button" class="btn-secondary" id="adminAddCreditsBtn">+ Add Credits</button>
+              </div>
+              <div id="subControlFeedback" class="feedback-line"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:20px;">
+          <div class="card-top">
+            <h3>Admin API Key Generator (Unlimited Keys for Any OLC Model)</h3>
+            <span class="pill pill-high">ADMIN · INFINITY</span>
+          </div>
+          <div class="form-grid-3" style="margin-top:10px;">
+            <label>Owner Email
+              <input type="email" id="adminKeyTargetEmail" placeholder="bakipakilaki@gmail.com" />
+            </label>
+            <label>Key Name
+              <input type="text" id="adminKeyName" placeholder="OLC Production Key" />
+            </label>
+            <label>Model Access
+              <select id="adminKeyModel">
+                <option value="all">All OLC Models</option>
+                <option value="olc-smart-high">OLC Smart · High</option>
+                <option value="olc-smart-standard">OLC Smart · Standard</option>
+                <option value="olc-codex-high">OLC Codex · High</option>
+                <option value="olc-ultra-high">OLC Ultra · High</option>
+              </select>
+            </label>
+          </div>
+          <div class="btn-row" style="margin-top:10px;">
+            <button type="button" class="btn-primary" id="adminCreateKeyBtn">Generate Admin API Key</button>
+          </div>
+          <div id="adminKeyOutput" class="feedback-line" style="margin-top:8px;word-break:break-all;"></div>
+        </div>
+
+        <div class="card" style="margin-top:20px;">
+          <div class="card-top">
+            <h3>Free Cloud Proxy Config (No Paid Blaze Plan Needed)</h3>
+          </div>
+          <p class="muted-text">Upload <code>server/olc-ai-proxy.php</code> to your free PHP host (e.g. popovicbranko.com) and save its URL here so remote web users can chat without local keys.</p>
+          <div class="redeem-row" style="margin-top:10px;">
+            <input type="url" id="adminProxyUrlInput" placeholder="https://popovicbranko.com/olc-ai-proxy.php" class="code-input" style="text-transform:none;letter-spacing:normal;" />
+            <button class="btn-primary" id="saveAdminProxyBtn">Save Proxy URL</button>
+          </div>
+          <div id="adminProxyFeedback" class="feedback-line" style="margin-top:6px;"></div>
+          <div class="redeem-row" style="margin-top:12px;">
+            <input type="url" id="adminApkUrlInput" placeholder="https://popovicbranko.com/bytestore/OLC-Phone-1.0.0.apk" class="code-input" style="text-transform:none;letter-spacing:normal;" />
+            <button class="btn-primary" id="saveAdminApkBtn">Save Android APK URL</button>
+          </div>
+          <div id="adminApkFeedback" class="feedback-line" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="card" style="margin-top:20px;">
+          <div class="card-top">
+            <h3>All Users &amp; Subscriptions (Realtime Database)</h3>
+            <button class="btn-ghost" id="refreshUsersBtn">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Plan Tier</th>
+                  <th>Today's Usage</th>
+                  <th>Quick Control</th>
+                </tr>
+              </thead>
+              <tbody id="usersTableBody">
+                <tr><td colspan="5" class="muted-text">Loading users...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card hidden" id="adminUserChatsCard" style="margin-top:20px;">
+          <div class="card-top">
+            <h3 id="adminUserChatsTitle">User Chats</h3>
+            <button class="btn-ghost" id="closeAdminUserChatsBtn">Close</button>
+          </div>
+          <div id="adminUserChatsBody" style="display:flex;flex-direction:column;gap:12px;max-height:420px;overflow-y:auto;"></div>
+        </div>
+
+        <div class="card" style="margin-top:20px;">
+          <div class="card-top">
+            <h3>Published HTML Sites (olcai.web.app/&lt;slug&gt;)</h3>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>URL</th>
+                  <th>Owner</th>
+                  <th>Updated</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="sitesTableBody">
+                <tr><td colspan="4" class="muted-text">No published sites yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:20px;">
+          <div class="card-top">
+            <h3>Generated Codes Ledger (Realtime Database)</h3>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button type="button" class="btn-danger" id="removeAllCodesBtn">Remove All Codes</button>
+              <button class="btn-ghost" id="refreshAdminBtn">Refresh</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>11-Char Code</th>
+                  <th>Tier</th>
+                  <th>Duration</th>
+                  <th>Status</th>
+                  <th>Redeemed By</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="codesTableBody">
+                <tr><td colspan="6" class="muted-text">No codes generated yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- LIVE HTML PREVIEW & PUBLISH MODAL (olcai.web.app/<slug>) -->
+  <div class="popup-backdrop hidden" id="htmlPreviewModal">
+    <div class="html-preview-card">
+      <div class="card-top" style="margin-bottom:8px;">
+        <strong>Live HTML Preview &amp; Publish</strong>
+        <button class="btn-ghost" id="closeHtmlPreviewBtn">Close</button>
+      </div>
+      <div class="publish-bar">
+        <span class="mono-meta">https://olcai.web.app/</span>
+        <input type="text" id="publishSlugInput" placeholder="yourslug" />
+        <button class="btn-primary" id="publishHtmlBtn">Publish Live</button>
+        <span id="publishStatusLine" class="feedback-line"></span>
+      </div>
+      <iframe id="htmlPreviewFrame" sandbox="allow-scripts" title="HTML Preview"></iframe>
+    </div>
+  </div>
+
+  <!-- 25-MINUTE DOWNLOAD REMINDER POPUP -->
+  <div class="popup-backdrop hidden" id="download25mModal">
+    <div class="popup-card">
+      <div class="auth-logo-row" style="margin-bottom:8px;">
+        <img src="/icon.svg" alt="OLC" width="38" height="38" />
+        <div>
+          <strong>Unlock Coding Folders &amp; Screen Vision</strong>
+          <div class="muted-text" style="font-size:12px;">You have been using OLC Web for 25 minutes</div>
+        </div>
+      </div>
+      <p class="muted-text" style="font-size:13.5px;">
+        Download <strong>OLC Desktop</strong> to select coding folders, run commands silently, move your mouse automatically, and press <kbd>Cmd/Win + Shift + S</kbd> anywhere.
+      </p>
+      <div class="btn-row" style="margin-top:14px;">
+        <button class="btn-primary" id="popupDownloadNowBtn" style="flex:1;">Download OLC Desktop</button>
+        <button class="btn-ghost" id="popupDismiss25mBtn">Remind in 25 min</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/voice.js"></script>
+  <script src="/app.js"></script>
+  <script src="/enhancements.js"></script>
+</body>
+</html>
