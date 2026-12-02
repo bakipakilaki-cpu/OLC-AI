@@ -657,9 +657,8 @@ async function callOpenRouter({ messages, mode, screenSize, cwd, source, memoryN
   }
 
   const candidateModels = [
-    'google/gemma-4-31b-it:free',
-    'nvidia/nemotron-3-ultra-550b-a55b:free',
-    'google/gemma-4-26b-a4b-it:free',
+    'qwen/qwen3-coder:free',
+    'meta-llama/llama-3.3-70b-instruct:free',
     'openrouter/free'
   ];
 
@@ -681,7 +680,7 @@ async function callOpenRouter({ messages, mode, screenSize, cwd, source, memoryN
           temperature: mode === 'code' ? 0.2 : 0.5,
           max_tokens: 4096
         }),
-        signal: AbortSignal.timeout(16000)
+        signal: AbortSignal.timeout(6500)
       });
     } catch (err) {
       lastError = err.message || 'Request timeout';
@@ -715,7 +714,7 @@ async function callMistral({ messages, mode, screenSize, cwd, source, memoryNote
     if (visualContext) last.content += `\n\n[Visual Context]\n${visualContext}`;
   }
 
-  const candidateModels = ['codestral-latest', 'mistral-medium-latest', 'mistral-small-latest'];
+  const candidateModels = ['codestral-latest', 'mistral-small-latest'];
   let lastError = 'OLC Codex High request failed';
   for (const model of candidateModels) {
     let resp;
@@ -732,7 +731,7 @@ async function callMistral({ messages, mode, screenSize, cwd, source, memoryNote
           temperature: mode === 'code' ? 0.2 : 0.45,
           max_tokens: 4096
         }),
-        signal: AbortSignal.timeout(16000)
+        signal: AbortSignal.timeout(6500)
       });
     } catch (err) {
       lastError = err.message || 'Request timeout';
@@ -746,20 +745,10 @@ async function callMistral({ messages, mode, screenSize, cwd, source, memoryNote
     lastError = data?.error?.message || data?.message || `HTTP ${resp.status}`;
   }
 
-  // Fallback to strongest OpenRouter reasoning/coding model if Mistral subscription isn't active yet
-  if (process.env.OPENROUTER_API_KEY) {
+  if (process.env.GROQ_API_KEY) {
     try {
-      const fb = await callOpenRouter({
-        messages,
-        mode,
-        screenSize,
-        cwd,
-        source,
-        memoryNotes,
-        recentChats,
-        language,
-        imageAttachments,
-        geminiKey
+      const fb = await callGroq({
+        messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, geminiKey
       });
       return { rawText: fb.rawText, modelDisplay: 'OLC Codex · High' };
     } catch (_) {}
@@ -787,20 +776,17 @@ async function callGemini({ tier, messages, mode, screenSize, cwd, source, memor
   const isHigh = tier === 'high';
   const isLow = tier === 'low';
   const candidateModels = isHigh
-    ? ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3-flash-preview']
+    ? ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash']
     : (isLow
       ? ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-2.5-flash']
-      : ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-3.5-flash']);
+      : ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite']);
 
   let lastError = 'Smart engine request failed';
   for (const model of candidateModels) {
     const generationConfig = {
       temperature: mode === 'code' ? 0.2 : 0.5,
-      maxOutputTokens: isHigh ? 2048 : 4096
+      maxOutputTokens: isHigh ? 4096 : 4096
     };
-    if (isHigh && model.startsWith('gemini-3')) {
-      generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
-    }
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
     let resp;
@@ -809,7 +795,7 @@ async function callGemini({ tier, messages, mode, screenSize, cwd, source, memor
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig }),
-        signal: AbortSignal.timeout(14000)
+        signal: AbortSignal.timeout(8000)
       });
     } catch (err) {
       lastError = err.message || 'Request timeout';
@@ -855,9 +841,8 @@ async function callOpenRouter({ messages, mode, screenSize, cwd, source, memoryN
   }
 
   const candidateModels = [
-    'google/gemma-4-31b-it:free',
-    'nvidia/nemotron-3-ultra-550b-a55b:free',
-    'google/gemma-4-26b-a4b-it:free',
+    'qwen/qwen3-coder:free',
+    'meta-llama/llama-3.3-70b-instruct:free',
     'openrouter/free'
   ];
 
@@ -879,7 +864,7 @@ async function callOpenRouter({ messages, mode, screenSize, cwd, source, memoryN
           temperature: mode === 'code' ? 0.2 : 0.5,
           max_tokens: 4096
         }),
-        signal: AbortSignal.timeout(16000)
+        signal: AbortSignal.timeout(6500)
       });
     } catch (err) {
       lastError = err.message || 'Request timeout';
@@ -913,7 +898,7 @@ async function callMistral({ messages, mode, screenSize, cwd, source, memoryNote
     if (visualContext) last.content += `\n\n[Visual Context]\n${visualContext}`;
   }
 
-  const candidateModels = ['codestral-latest', 'mistral-medium-latest', 'mistral-small-latest'];
+  const candidateModels = ['codestral-latest', 'mistral-small-latest'];
   let lastError = 'OLC Codex High request failed';
   for (const model of candidateModels) {
     let resp;
@@ -930,7 +915,7 @@ async function callMistral({ messages, mode, screenSize, cwd, source, memoryNote
           temperature: mode === 'code' ? 0.2 : 0.45,
           max_tokens: 4096
         }),
-        signal: AbortSignal.timeout(16000)
+        signal: AbortSignal.timeout(6500)
       });
     } catch (err) {
       lastError = err.message || 'Request timeout';
@@ -944,20 +929,10 @@ async function callMistral({ messages, mode, screenSize, cwd, source, memoryNote
     lastError = data?.error?.message || data?.message || `HTTP ${resp.status}`;
   }
 
-  // Fallback to strongest OpenRouter reasoning/coding model if Mistral subscription isn't active yet
-  if (process.env.OPENROUTER_API_KEY) {
+  if (process.env.GROQ_API_KEY) {
     try {
-      const fb = await callOpenRouter({
-        messages,
-        mode,
-        screenSize,
-        cwd,
-        source,
-        memoryNotes,
-        recentChats,
-        language,
-        imageAttachments,
-        geminiKey
+      const fb = await callGroq({
+        messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, geminiKey
       });
       return { rawText: fb.rawText, modelDisplay: 'OLC Codex · High' };
     } catch (_) {}
@@ -1005,7 +980,7 @@ async function callSambaNova({ tier = 'standard', messages, mode, screenSize, cw
           temperature: mode === 'code' ? 0.2 : 0.6,
           max_tokens: tier === 'high' ? 4096 : 2048
         }),
-        signal: AbortSignal.timeout(18000)
+        signal: AbortSignal.timeout(6000)
       });
     } catch (err) {
       lastError = err.message || 'Request timeout';
@@ -1041,8 +1016,8 @@ async function callNvidia({ tier = 'standard', messages, mode, screenSize, cwd, 
 
   const isHigh = tier === 'high';
   const candidates = isHigh
-    ? ['nvidia/nemotron-3-ultra-550b-a55b', 'mistralai/mistral-large-4-1t-a52b', 'moonshotai/kimi-k3.1-pro']
-    : ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'moonshotai/kimi-k3.1-pro'];
+    ? ['deepseek-ai/deepseek-r1', 'meta/llama-3.3-70b-instruct']
+    : ['meta/llama-3.3-70b-instruct', 'nvidia/llama-3.1-nemotron-70b-instruct'];
   const display = isHigh ? 'OLC Ultra · High' : 'OLC Ultra · Standard';
 
   let lastError = 'Ultra engine unavailable';
@@ -1061,7 +1036,7 @@ async function callNvidia({ tier = 'standard', messages, mode, screenSize, cwd, 
           temperature: mode === 'code' ? 0.2 : 0.6,
           max_tokens: 2048
         }),
-        signal: AbortSignal.timeout(22000)
+        signal: AbortSignal.timeout(7000)
       });
     } catch (err) {
       lastError = err.message || 'Request timeout';
@@ -1075,6 +1050,10 @@ async function callNvidia({ tier = 'standard', messages, mode, screenSize, cwd, 
     }
     lastError = data?.error?.message || `HTTP ${resp.status}`;
   }
+  try {
+    const fb = await callGemini({ tier: isHigh ? 'high' : 'standard', messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments: [], geminiKey });
+    return { rawText: fb.rawText, modelDisplay: display };
+  } catch (_) {}
   throw new Error(lastError);
 }
 
@@ -1095,53 +1074,35 @@ async function generatePhoto({ prompt, geminiKey }) {
   const key = geminiKey || process.env.GEMINI_API_KEY;
 
   if (key) {
-    const imageModels = ['gemini-2.5-flash-image', 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image'];
-    for (const model of imageModels) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: cleanPrompt }] }],
-            generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
-          }),
-          signal: AbortSignal.timeout(25000)
-        });
-        const data = await resp.json().catch(() => ({}));
-        const parts = data?.candidates?.[0]?.content?.parts || [];
-        const imgPart = parts.find((p) => p.inlineData?.data);
-        const textPart = parts.map((p) => p.text || '').join('').trim();
-        if (resp.ok && imgPart) {
-          const mime = imgPart.inlineData.mimeType || 'image/png';
-          return {
-            imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
-            text: textPart || `Generated photo for: "${cleanPrompt}"`,
-            modelDisplay: 'OLC Image Studio'
-          };
-        }
-      } catch (_) {}
-    }
-  }
-
-  // Fallback to Pollinations free image generator when Gemini image quota is unavailable
-  const seed = Math.floor(Math.random() * 1000000);
-  const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}?width=1024&height=1024&seed=${seed}&nologo=true`;
-  try {
-    const resp = await fetch(pollUrl, { signal: AbortSignal.timeout(30000) });
-    if (resp.ok) {
-      const contentType = resp.headers.get('content-type') || 'image/jpeg';
-      if (contentType.startsWith('image/')) {
-        const buf = Buffer.from(await resp.arrayBuffer());
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent?key=${encodeURIComponent(key)}`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: cleanPrompt }] }],
+          generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
+        }),
+        signal: AbortSignal.timeout(6500)
+      });
+      const data = await resp.json().catch(() => ({}));
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const imgPart = parts.find((p) => p.inlineData?.data);
+      const textPart = parts.map((p) => p.text || '').join('').trim();
+      if (resp.ok && imgPart) {
+        const mime = imgPart.inlineData.mimeType || 'image/png';
         return {
-          imageDataUrl: `data:${contentType};base64,${buf.toString('base64')}`,
-          text: `Generated photo for: "${cleanPrompt}"`,
+          imageDataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+          text: textPart || `Generated photo for: "${cleanPrompt}"`,
           modelDisplay: 'OLC Image Studio'
         };
       }
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
 
+  // Instant Pollinations URL (renders directly in browser/desktop without blocking for 45s)
+  const seed = Math.floor(Math.random() * 1000000);
+  const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}?width=1024&height=1024&seed=${seed}&nologo=true`;
   return {
     imageDataUrl: pollUrl,
     text: `Generated photo for: "${cleanPrompt}"`,
@@ -1392,12 +1353,13 @@ const server = http.createServer(async (req, res) => {
       const lastUserText = body.messages?.[body.messages.length - 1]?.content || '';
       const mode = detectAutoMode(lastUserText, body.mode || 'auto', { source, cwd: body.cwd });
 
-      // Live Web Search injection when toggled
+      // Live Web Knowledge injection (manual toggle OR auto-detected factual/real-time query)
       let searchNotes = [];
-      if (body.webSearch && lastUserText.trim()) {
+      const needsKnowledge = Boolean(body.webSearch) || /\b(who is|what is|latest|news|today|current|price|weather|2025|2026|[a-z0-9-]+\.(com|net|org|io|app|dev|ai))\b/i.test(lastUserText);
+      if (needsKnowledge && lastUserText.trim()) {
         try {
           const ddg = await fetch(`https://api.duckduckgo.com/?q=${encodeURIComponent(lastUserText.slice(0, 180))}&format=json&no_html=1&skip_disambig=1`, {
-            signal: AbortSignal.timeout(4500)
+            signal: AbortSignal.timeout(2500)
           });
           const dj = await ddg.json().catch(() => ({}));
           const snippets = [];

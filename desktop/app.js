@@ -1796,6 +1796,62 @@
         }
       } catch (_) {}
     });
+    // Surprise Feature: Spotlight-style Command Palette (Cmd/Ctrl + K)
+    const cmdOverlay = document.createElement('div');
+    cmdOverlay.id = 'olcCommandPalette';
+    cmdOverlay.className = 'modal-backdrop hidden';
+    cmdOverlay.innerHTML = `
+      <div class="modal-box" style="width:min(540px,92vw);padding:12px;">
+        <input type="text" id="olcCmdPalInput" placeholder="Type a command (e.g. Gmail, Extensions, Terminal, Theme, Model)..." style="width:100%;background:var(--sidebar);border:1px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--text);font-size:13.5px;" />
+        <div id="olcCmdPalList" style="margin-top:8px;display:flex;flex-direction:column;gap:4px;max-height:280px;overflow-y:auto;"></div>
+      </div>
+    `;
+    document.body.appendChild(cmdOverlay);
+    const PALETTE_ACTIONS = [
+      { label: 'New Chat', run: () => document.getElementById('newChatBtn')?.click() },
+      { label: 'Open Gmail AI Assistant', run: () => document.getElementById('toggleGmailBtn')?.click() },
+      { label: 'Open Extensions Marketplace', run: () => document.getElementById('toggleExtensionsBtn')?.click() },
+      { label: 'Toggle Terminal', run: () => document.getElementById('toggleTerminalBtn')?.click() },
+      { label: 'Export Chat as olc.md', run: () => document.getElementById('desktopExportMdBtn')?.click() },
+      { label: 'Select Workspace Folder', run: () => document.getElementById('selectFolderBtn')?.click() },
+      { label: 'Capture Screen Now', run: () => document.getElementById('captureNowBtn')?.click() },
+      { label: 'Switch Model: OLC Smart · High', run: () => { document.getElementById('modelSelect').value = 'olc-smart-high'; } },
+      { label: 'Switch Model: OLC Ultra · High', run: () => { document.getElementById('modelSelect').value = 'olc-ultra-high'; } },
+      { label: 'Switch Model: OLC Codex · High', run: () => { document.getElementById('modelSelect').value = 'olc-codex-high'; } },
+      { label: 'Switch Model: OLC Fast · High', run: () => { document.getElementById('modelSelect').value = 'olc-fast-high'; } },
+      { label: 'Theme: AMOLED Black', run: () => { document.documentElement.setAttribute('data-theme', 'amoled'); localStorage.setItem('olc_theme', 'amoled'); } },
+      { label: 'Theme: Midnight Blue', run: () => { document.documentElement.setAttribute('data-theme', 'midnight'); localStorage.setItem('olc_theme', 'midnight'); } },
+      { label: 'Theme: Light', run: () => { document.documentElement.setAttribute('data-theme', 'light'); localStorage.setItem('olc_theme', 'light'); } }
+    ];
+    const renderPalette = (filter = '') => {
+      const list = document.getElementById('olcCmdPalList');
+      if (!list) return;
+      const q = filter.trim().toLowerCase();
+      const matched = PALETTE_ACTIONS.filter((a) => a.label.toLowerCase().includes(q));
+      list.innerHTML = matched.map((a, idx) => `
+        <button type="button" class="btn-soft pal-item" data-idx="${PALETTE_ACTIONS.indexOf(a)}" style="text-align:left;padding:9px 12px;border-radius:8px;font-size:13px;">${a.label}</button>
+      `).join('');
+      list.querySelectorAll('.pal-item').forEach((btn) => {
+        btn.onclick = () => {
+          cmdOverlay.classList.add('hidden');
+          PALETTE_ACTIONS[Number(btn.dataset.idx)]?.run();
+        };
+      });
+    };
+    window.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        cmdOverlay.classList.toggle('hidden');
+        if (!cmdOverlay.classList.contains('hidden')) {
+          const inp = document.getElementById('olcCmdPalInput');
+          if (inp) { inp.value = ''; renderPalette(''); inp.focus(); }
+        }
+      } else if (e.key === 'Escape' && !cmdOverlay.classList.contains('hidden')) {
+        cmdOverlay.classList.add('hidden');
+      }
+    });
+    cmdOverlay.addEventListener('click', (e) => { if (e.target === cmdOverlay) cmdOverlay.classList.add('hidden'); });
+    document.getElementById('olcCmdPalInput')?.addEventListener('input', (e) => renderPalette(e.target.value));
   }
 
   bind();
