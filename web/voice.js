@@ -128,6 +128,15 @@
           </div>
 
           <div class="olc-voice-controls">
+            <select id="olcVoiceModelSelect" title="Switch Speak AI Model" style="padding:8px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.25);background:rgba(15,23,42,0.85);color:#fff;font-size:12px;">
+              <option value="olc-auto">OLC Auto</option>
+              <option value="olc-fast-standard">OLC Fast · Standard</option>
+              <option value="olc-fast-high">OLC Fast · High</option>
+              <option value="olc-codex-standard">OLC Codex · Standard</option>
+              <option value="olc-codex-high">OLC Codex · High</option>
+              <option value="olc-local-fast">OLC Local · Fast</option>
+              <option value="olc-local-standard">OLC Local · Standard</option>
+            </select>
             <button class="voice-mic-btn" id="olcVoiceMicBtn">Speak</button>
             <button class="voice-stop-btn" id="olcVoiceStopBtn">Stop Audio</button>
             <input type="text" id="olcVoiceTextFallback" placeholder="Or type to hear OLC reply aloud..." />
@@ -285,7 +294,18 @@
       utter.pitch = profile.pitch;
       utter.rate = profile.rate;
       utter.onstart = () => setOrbState('speaking', `Speaking (${profile.name} · ${selectedLang})...`);
-      utter.onend = () => setOrbState('idle', `${profile.name} ready · Tap Speak`);
+      utter.onend = () => {
+        setOrbState('idle', `${profile.name} ready · Listening...`);
+        const backdrop = document.getElementById('olcVoiceBackdrop');
+        const mic = document.getElementById('olcVoiceMicBtn');
+        if (backdrop?.classList.contains('open') && mic && !mic.disabled && !mic.classList.contains('listening')) {
+          setTimeout(() => {
+            try {
+              if (backdrop.classList.contains('open') && !mic.classList.contains('listening')) mic.click();
+            } catch (_) {}
+          }, 500);
+        }
+      };
       window.speechSynthesis.speak(utter);
     }
 
@@ -392,3 +412,13 @@
     };
   };
 })();
+
+document.addEventListener('change', (e) => {
+  if (e.target && e.target.id === 'olcVoiceModelSelect') {
+    const mainSelect = document.getElementById('modelSelect');
+    if (mainSelect) {
+      mainSelect.value = e.target.value;
+      mainSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+});

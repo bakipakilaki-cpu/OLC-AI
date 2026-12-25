@@ -23,9 +23,12 @@
       "os-control.js",
       "app.html",
       "app.css",
+      "design.css",
+      "lens.svg",
       "app.js",
       "voice.js",
       "icon.svg",
+      "tray.png",
       "mini-overlay.html",
       "package.json"
     ],
@@ -43,9 +46,12 @@
     ],
     "mac": {
       "category": "public.app-category.productivity",
+      "identity": null,
       "target": ["dmg", "zip"]
     },
     "win": {
+      "signAndEditExecutable": false,
+      "publisherName": "PB Technology",
       "target": [
         { "target": "nsis", "arch": ["x64", "arm64"] },
         { "target": "portable", "arch": ["x64", "arm64"] }

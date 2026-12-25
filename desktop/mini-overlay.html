@@ -5,13 +5,19 @@
   <title>OLC Quick Overlay</title>
   <style>
     :root {
-      --bg: rgba(18, 19, 24, 0.94);
-      --surface: rgba(29, 31, 38, 0.96);
-      --border: rgba(255, 255, 255, 0.11);
-      --accent: #3b82f6;
-      --text: #f4f4f5;
-      --muted: #9ca3af;
+      --bg: rgba(24, 26, 28, 0.97);
+      --surface: #2a2e32;
+      --border: rgba(255, 255, 255, 0.12);
+      --accent: #2f68ee;
+      --focus: #ff6a4d;
+      --text: #f2f3f1;
+      --muted: #a5abaf;
     }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+    button:hover, select:hover { background: #32373b; }
+    .btn-primary:hover { background: #4179fa; }
+    #closeBtn, #recaptureBtn, #fullBtn, #copyOverlayBtn { background: transparent; border-color: transparent; color: var(--muted); }
+    #closeBtn:hover, #recaptureBtn:hover, #fullBtn:hover, #copyOverlayBtn:hover { background: var(--surface); color: var(--text); }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100%;
@@ -51,8 +57,7 @@
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #22c55e;
-      box-shadow: 0 0 8px #22c55e;
+      background: #63cf8c;
     }
     .controls {
       display: flex;
@@ -65,8 +70,8 @@
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 5px 9px;
-      font-size: 12px;
+      padding: 7px 11px;
+      font-size: 13px;
       cursor: pointer;
     }
     .btn-primary {
@@ -81,24 +86,31 @@
       -webkit-app-region: no-drag;
     }
     .thumb {
-      width: 124px;
-      height: 72px;
+      width: 144px;
+      height: 90px;
       border-radius: 8px;
       border: 1px solid var(--border);
       object-fit: cover;
       background: #0b0c10;
       flex-shrink: 0;
     }
+    .finder { position: relative; flex: 1; display: flex; padding: 6px; }
+    .finder::before {
+      content: ""; position: absolute; inset: 0; pointer-events: none; border: 3px solid var(--focus); border-radius: 14px;
+      --m: linear-gradient(#000 0 0);
+      -webkit-mask: var(--m) 0 0 / 18px 18px, var(--m) 100% 0 / 18px 18px, var(--m) 0 100% / 18px 18px, var(--m) 100% 100% / 18px 18px;
+      -webkit-mask-repeat: no-repeat;
+    }
     textarea {
       flex: 1;
-      height: 72px;
+      height: 78px;
       resize: none;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 10px;
       color: var(--text);
       padding: 10px;
-      font-size: 13px;
+      font-size: 14.5px;
       outline: none;
       font-family: inherit;
     }
@@ -117,8 +129,8 @@
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 10px 12px;
-      font-size: 12.5px;
-      line-height: 1.45;
+      font-size: 14px;
+      line-height: 1.5;
       overflow-y: auto;
       white-space: pre-wrap;
       user-select: text;
@@ -131,9 +143,9 @@
   <div class="overlay-shell">
     <div class="top-bar">
       <div class="brand">
-        <span class="dot"></span>
+        <img src="./icon.svg" alt="" width="24" height="24" />
         <span>OLC</span>
-        <span id="shortcutLabel" style="color:var(--muted);font-family:monospace;font-size:11px;">Cmd + Shift + S</span>
+        <span id="shortcutLabel" style="color:var(--muted);font-family:monospace;font-size:12px;font-weight:400;">Cmd + Shift + S</span>
       </div>
       <div class="controls">
         <select id="modelSelect">
@@ -147,20 +159,24 @@
           <option value="olc-ultra-high">OLC Ultra · High</option>
           <option value="olc-codex-standard">OLC Codex · Standard</option>
           <option value="olc-codex-high">OLC Codex · High</option>
+          <option value="olc-local-low">OLC Local · Low</option>
+          <option value="olc-local-fast">OLC Local · Fast</option>
+          <option value="olc-local-standard">OLC Local · Standard</option>
+          <option value="olc-local-high">OLC Local · High</option>
         </select>
-        <button id="recaptureBtn">Re-Capture</button>
-        <button id="fullBtn">Open OLC Desktop</button>
+        <button id="recaptureBtn">Re-capture</button>
+        <button id="fullBtn">Open app</button>
         <button id="closeBtn">Esc</button>
       </div>
     </div>
 
     <div class="preview-row">
-      <img id="screenThumb" class="thumb" alt="Screen capture" />
-      <textarea id="promptInput" placeholder="Tell OLC what to click, move mouse to, or run silently... (Enter)"></textarea>
+      <img id="screenThumb" class="thumb" alt="" />
+      <div class="finder"><textarea id="promptInput" aria-label="Instruction" placeholder="Tell OLC what to click or run"></textarea></div>
     </div>
 
     <div class="action-bar">
-      <span>Auto-clicks &amp; silent commands active</span>
+      <span>Press Enter to run. OLC clicks for you.</span>
       <div style="display:flex;gap:6px;">
         <button id="copyOverlayBtn">Copy Output</button>
         <button id="sendBtn" class="btn-primary">Run</button>

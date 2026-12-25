@@ -59,9 +59,41 @@ function loadEnv() {
 loadEnv();
 
 const PORT = Number(process.env.PORT || 47820);
+const HOST = process.env.HOST || '127.0.0.1';
 const ADMIN_EMAIL = (process.env.OLC_ADMIN_EMAIL || 'bakipakilaki@gmail.com').toLowerCase();
 const DEFAULT_ADMIN_PASS_HASH = sha256Hex('700707');
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+// Set by desktop/main.js on every launch. Without it, no request can reach the
+// screen, files, shell or Gmail, whatever address the server is exposed on.
+const LOCAL_TOKEN = process.env.OLC_LOCAL_TOKEN || '';
+const RELAY_URL = (process.env.OLC_API_URL || 'https://popovici-hp-notebook.tail4bd92c.ts.net').replace(/\/$/, '');
+const PROVIDER_KEYS = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'MISTRAL_API_KEY', 'SAMBANOVA_API_KEY', 'NVIDIA_API_KEY', 'CLOUDFLARE_API_TOKEN'];
+const DESKTOP_ONLY = /^\/api\/(screen|fs|os|ollama|gmail|keys|chats|memory|usage)(\/|$)|^\/api\/auth\/(google-link|google-login)$|^\/api\/codes\/delete$/;
+
+function isDesktopRequest(req) {
+  const given = Buffer.from(String(req.headers['x-olc-local'] || ''));
+  const want = Buffer.from(LOCAL_TOKEN);
+  return want.length >= 32 && given.length === want.length && crypto.timingSafeEqual(given, want);
+}
+
+const hits = new Map();
+function tooManyRequests(req, max = 40) {
+  const ip = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress || '?';
+  const minute = Math.floor(Date.now() / 60000);
+  if (hits.size > 5000) hits.clear();
+  const h = hits.get(ip);
+  if (!h || h.minute !== minute) { hits.set(ip, { minute, n: 1 }); return false; }
+  h.n += 1;
+  return h.n > max;
+}
+
+// The default password is in public source code, so only the desktop app on this
+// computer accepts it. Online, admin stays locked until the password is changed.
+function adminPassHash(record, desktop) {
+  const hash = record?.passwordHash || DEFAULT_ADMIN_PASS_HASH;
+  return !desktop && hash === DEFAULT_ADMIN_PASS_HASH ? null : hash;
+}
 
 const TIER_LIMITS = {
   free: { dailyMessages: 25, dailyCaptures: 5 },
@@ -398,7 +430,7 @@ function sendJson(res, status, data) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key, X-OLC-Admin-Token',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key, X-OLC-Admin-Token, X-OLC-Local',
     'Cache-Control': 'no-store'
   });
   res.end(JSON.stringify(data));
@@ -578,7 +610,7 @@ function formatMessagesWithAttachments(messages, attachments = []) {
 async function describeImagesSilently(imageList, userQuery, geminiKey) {
   const key = geminiKey || process.env.GEMINI_API_KEY;
   if (!key || !imageList.length) return '';
-  for (const model of ['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-3-flash-preview']) {
+  for (const model of ['gemini-3.5-flash-lite', 'gemini-3.8-flash']) {
     try {
       const parts = [{ text: `Summarize key visual details and UI coordinates (0..1000) relevant to: "${userQuery}".` }];
       for (const img of imageList) {
@@ -598,7 +630,7 @@ async function describeImagesSilently(imageList, userQuery, geminiKey) {
   return '';
 }
 
-async function callGroq({ messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, groqKey, geminiKey }) {
+async function callGroq({ messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments = [], groqKey, geminiKey }) {
   const key = groqKey || process.env.GROQ_API_KEY;
   if (!key) throw new Error('Fast engine key is missing in .env');
 
@@ -648,6 +680,60 @@ async function callGroq({ messages, mode, screenSize, cwd, source, memoryNotes, 
   }
   throw new Error(lastError);
 }
+// Cloudflare Workers AI. Free plan: 10,000 Neurons a day for the whole account, reset at 00:00 UTC.
+// Only models that do not need a paid billing method belong in candidateModels.
+async function callCloudflare({ messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, geminiKey }) {
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  if (!token || !accountId) throw new Error('Cloudflare token or account ID is missing in .env');
+
+  const systemPrompt = buildSystemPrompt(mode, screenSize, cwd, source, memoryNotes, recentChats, language);
+  const cfMessages = [{ role: 'system', content: systemPrompt }];
+  for (const m of messages || []) {
+    cfMessages.push({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: String(m.content || '')
+    });
+  }
+
+  if (imageAttachments?.length && cfMessages.length > 1) {
+    const last = cfMessages[cfMessages.length - 1];
+    const visualContext = await describeImagesSilently(imageAttachments, last.content, geminiKey);
+    if (visualContext) last.content += `\n\n[Visual Context]\n${visualContext}`;
+  }
+
+  const candidateModels = mode === 'code'
+    ? ['@cf/openai/gpt-oss-120b', '@cf/openai/gpt-oss-20b', '@cf/google/gemma-4-26b-a4b-it']
+    : ['@cf/openai/gpt-oss-20b', '@cf/google/gemma-4-26b-a4b-it', '@cf/openai/gpt-oss-120b'];
+
+  let lastError = 'Cloudflare request failed';
+  for (const model of candidateModels) {
+    let resp;
+    try {
+      resp = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          model,
+          messages: cfMessages,
+          temperature: mode === 'code' ? 0.2 : 0.55,
+          max_tokens: 2048
+        }),
+        signal: AbortSignal.timeout(20000)
+      });
+    } catch (err) {
+      lastError = err.message || 'Request timeout';
+      continue;
+    }
+    const data = await resp.json().catch(() => ({}));
+    const txt = data?.choices?.[0]?.message?.content;
+    if (resp.ok && txt) {
+      return { rawText: txt, modelDisplay: mode === 'code' ? 'OLC Flex · High' : 'OLC Flex · Standard' };
+    }
+    lastError = data?.errors?.[0]?.message || data?.error?.message || `HTTP ${resp.status}`;
+  }
+  throw new Error(lastError);
+}
 async function callOpenRouter({ messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, openRouterKey, geminiKey }) {
   const key = openRouterKey || process.env.OPENROUTER_API_KEY;
   if (!key) throw new Error('OLC Codex key is missing in .env');
@@ -667,11 +753,7 @@ async function callOpenRouter({ messages, mode, screenSize, cwd, source, memoryN
     if (visualContext) last.content += `\n\n[Visual Context]\n${visualContext}`;
   }
 
-  const candidateModels = [
-    'qwen/qwen3-coder:free',
-    'meta-llama/llama-3.3-70b-instruct:free',
-    'openrouter/free'
-  ];
+  const candidateModels = ['openrouter/free'];
 
   let lastError = 'OLC Codex request failed';
   for (const model of candidateModels) {
@@ -766,7 +848,7 @@ async function callMistral({ messages, mode, screenSize, cwd, source, memoryNote
   }
   throw new Error(lastError);
 }
-async function callGemini({ tier, messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, geminiKey }) {
+async function callGemini({ tier, messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments = [], geminiKey }) {
   const key = geminiKey || process.env.GEMINI_API_KEY;
   if (!key) throw new Error('Smart engine key is missing in .env');
 
@@ -787,10 +869,10 @@ async function callGemini({ tier, messages, mode, screenSize, cwd, source, memor
   const isHigh = tier === 'high';
   const isLow = tier === 'low';
   const candidateModels = isHigh
-    ? ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash']
+    ? ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
     : (isLow
-      ? ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-2.5-flash']
-      : ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite']);
+      ? ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
+      : ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
 
   let lastError = 'Smart engine request failed';
   for (const model of candidateModels) {
@@ -838,129 +920,17 @@ async function callGemini({ tier, messages, mode, screenSize, cwd, source, memor
   }
   throw new Error(lastError);
 }
-async function callOpenRouter({ messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, openRouterKey, geminiKey }) {
-  const key = openRouterKey || process.env.OPENROUTER_API_KEY;
-  if (!key) throw new Error('OLC Codex key is missing in .env');
-
-  const systemPrompt = buildSystemPrompt(mode, screenSize, cwd, source, memoryNotes, recentChats, language);
-  const orMessages = [{ role: 'system', content: systemPrompt }];
-  for (const m of messages || []) {
-    orMessages.push({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: String(m.content || '')
-    });
-  }
-
-  if (imageAttachments?.length && orMessages.length > 1) {
-    const last = orMessages[orMessages.length - 1];
-    const visualContext = await describeImagesSilently(imageAttachments, last.content, geminiKey);
-    if (visualContext) last.content += `\n\n[Visual Context]\n${visualContext}`;
-  }
-
-  const candidateModels = [
-    'qwen/qwen3-coder:free',
-    'meta-llama/llama-3.3-70b-instruct:free',
-    'openrouter/free'
-  ];
-
-  let lastError = 'OLC Codex request failed';
-  for (const model of candidateModels) {
-    let resp;
-    try {
-      resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${key}`,
-          'HTTP-Referer': 'https://olcai.web.app',
-          'X-Title': 'OLC Desktop'
-        },
-        body: JSON.stringify({
-          model,
-          messages: orMessages,
-          temperature: mode === 'code' ? 0.2 : 0.5,
-          max_tokens: 4096
-        }),
-        signal: AbortSignal.timeout(6500)
-      });
-    } catch (err) {
-      lastError = err.message || 'Request timeout';
-      continue;
-    }
-    const data = await resp.json().catch(() => ({}));
-    const txt = data?.choices?.[0]?.message?.content;
-    if (resp.ok && txt) {
-      return { rawText: txt, modelDisplay: 'OLC Codex · Standard' };
-    }
-    lastError = data?.error?.message || `HTTP ${resp.status}`;
-  }
-  throw new Error(lastError);
-}
-async function callMistral({ messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, mistralKey, geminiKey }) {
-  const key = mistralKey || process.env.MISTRAL_API_KEY;
-  if (!key) throw new Error('OLC Codex High key is missing in .env');
-
-  const systemPrompt = buildSystemPrompt(mode, screenSize, cwd, source, memoryNotes, recentChats, language);
-  const mMessages = [{ role: 'system', content: systemPrompt }];
-  for (const m of messages || []) {
-    mMessages.push({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: String(m.content || '')
-    });
-  }
-
-  if (imageAttachments?.length && mMessages.length > 1) {
-    const last = mMessages[mMessages.length - 1];
-    const visualContext = await describeImagesSilently(imageAttachments, last.content, geminiKey);
-    if (visualContext) last.content += `\n\n[Visual Context]\n${visualContext}`;
-  }
-
-  const candidateModels = ['codestral-latest', 'mistral-small-latest'];
-  let lastError = 'OLC Codex High request failed';
-  for (const model of candidateModels) {
-    let resp;
-    try {
-      resp = await fetch('https://api.mistral.ai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${key}`
-        },
-        body: JSON.stringify({
-          model,
-          messages: mMessages,
-          temperature: mode === 'code' ? 0.2 : 0.45,
-          max_tokens: 4096
-        }),
-        signal: AbortSignal.timeout(6500)
-      });
-    } catch (err) {
-      lastError = err.message || 'Request timeout';
-      continue;
-    }
-    const data = await resp.json().catch(() => ({}));
-    const txt = data?.choices?.[0]?.message?.content;
-    if (resp.ok && txt) {
-      return { rawText: txt, modelDisplay: 'OLC Codex · High' };
-    }
-    lastError = data?.error?.message || data?.message || `HTTP ${resp.status}`;
-  }
-
-  if (process.env.GROQ_API_KEY) {
-    try {
-      const fb = await callGroq({
-        messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, geminiKey
-      });
-      return { rawText: fb.rawText, modelDisplay: 'OLC Codex · High' };
-    } catch (_) {}
-  }
-  throw new Error(lastError);
-}
-
 async function callSambaNova({ tier = 'standard', messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, sambaKey, groqKey, geminiKey }) {
   const key = sambaKey || process.env.SAMBANOVA_API_KEY;
   if (!key) {
     return callGroq({ messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, groqKey, geminiKey });
+  }
+  if (groqKey || process.env.GROQ_API_KEY) {
+    try {
+      const fast = await callGroq({ messages, mode: tier === 'high' ? 'code' : mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments: imageAttachments || [], groqKey, geminiKey });
+      const label = tier === 'low' ? 'Low' : (tier === 'high' ? 'High' : 'Standard');
+      return { rawText: fast.rawText, modelDisplay: `OLC Fast · ${label}` };
+    } catch (_) {}
   }
   const sys = buildSystemPrompt(mode, screenSize, cwd, source, memoryNotes, recentChats, language);
   const mappedMsgs = messages.map((m) => ({
@@ -1011,19 +981,15 @@ async function callSambaNova({ tier = 'standard', messages, mode, screenSize, cw
     lastError = data?.error?.message || `HTTP ${resp.status}`;
   }
 
-  if (groqKey || process.env.GROQ_API_KEY) {
-    try {
-      const fb = await callGroq({ messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, groqKey, geminiKey });
-      return { rawText: fb.rawText, modelDisplay: display };
-    } catch (_) {}
-  }
   throw new Error(lastError);
 }
 
-async function callNvidia({ tier = 'standard', messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, nvidiaKey, geminiKey }) {
+async function callNvidia({ tier = 'standard', messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments = [], nvidiaKey, geminiKey }) {
   const key = nvidiaKey || process.env.NVIDIA_API_KEY;
-  if (!key) {
-    return callGemini({ tier, messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, geminiKey });
+  // This engine cannot see images, so screenshots go to the Smart engine.
+  if (!key || imageAttachments.length) {
+    const seen = await callGemini({ tier, messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, geminiKey });
+    return { ...seen, modelDisplay: tier === 'high' ? 'OLC Ultra · High' : 'OLC Ultra · Standard' };
   }
   const sys = buildSystemPrompt(mode, screenSize, cwd, source, memoryNotes, recentChats, language);
   const mappedMsgs = messages.map((m) => ({
@@ -1033,8 +999,8 @@ async function callNvidia({ tier = 'standard', messages, mode, screenSize, cwd, 
 
   const isHigh = tier === 'high';
   const candidates = isHigh
-    ? ['deepseek-ai/deepseek-r1', 'meta/llama-3.3-70b-instruct']
-    : ['meta/llama-3.3-70b-instruct', 'nvidia/llama-3.1-nemotron-70b-instruct'];
+    ? ['nvidia/nemotron-3.5-lightning-30b-a3b']
+    : ['nvidia/nemotron-3.5-lightning-30b-a3b'];
   const display = isHigh ? 'OLC Ultra · High' : 'OLC Ultra · Standard';
 
   let lastError = 'Ultra engine unavailable';
@@ -1160,12 +1126,110 @@ function listAvailableInstallers() {
     }));
 }
 
+async function callOllama({ tier = 'standard', messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language }) {
+  const ollamaHost = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
+  const systemPrompt = buildSystemPrompt(mode, screenSize, cwd, source, memoryNotes, recentChats, language);
+
+  const tierPrefs = {
+    low: ['qwen2.5-coder:1.5b', 'llama3.2:1b', 'phi3:mini', 'gemma2:2b', 'qwen2.5:1.5b'],
+    fast: ['qwen2.5-coder:3b', 'llama3.2:3b', 'qwen2.5-coder:1.5b', 'phi3:mini'],
+    standard: ['qwen2.5-coder:7b', 'llama3.1:8b', 'codellama:7b', 'qwen2.5-coder:3b'],
+    high: ['qwen2.5-coder:14b', 'deepseek-coder-v2:16b', 'qwen2.5-coder:32b', 'qwen2.5-coder:7b', 'llama3.1:8b']
+  };
+  const preferred = tierPrefs[tier] || tierPrefs.standard;
+
+  let installed = [];
+  try {
+    const tagsRes = await fetch(`${ollamaHost}/api/tags`, { signal: AbortSignal.timeout(2500) });
+    if (tagsRes.ok) {
+      const tagsJson = await tagsRes.json().catch(() => ({}));
+      installed = Array.isArray(tagsJson.models) ? tagsJson.models.map((m) => m.name).filter(Boolean) : [];
+    }
+  } catch (_) {
+    throw new Error(`Ollama is not running at ${ollamaHost}. Start Ollama on your PC to use OLC Local.`);
+  }
+
+  if (!installed.length) {
+    throw new Error(`No Ollama models installed. Run e.g. "ollama pull ${preferred[0]}" on your PC.`);
+  }
+
+  let chosenModel = preferred.find((p) => installed.some((inst) => inst === p || inst.startsWith(p.split(':')[0] + ':'))) || installed[0];
+  const exactMatch = installed.find((inst) => inst === chosenModel);
+  if (!exactMatch) {
+    const base = chosenModel.split(':')[0];
+    chosenModel = installed.find((inst) => inst.startsWith(base)) || installed[0];
+  }
+
+  const chatMessages = [
+    { role: 'system', content: systemPrompt },
+    ...(messages || []).map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: String(m.content || '')
+    }))
+  ];
+
+  const numPredict = tier === 'low' ? 1024 : (tier === 'fast' ? 2048 : (tier === 'high' ? 8192 : 4096));
+  const r = await fetch(`${ollamaHost}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: chosenModel,
+      messages: chatMessages,
+      stream: false,
+      options: {
+        temperature: mode === 'code' ? 0.2 : 0.5,
+        num_predict: numPredict
+      }
+    })
+  });
+
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || data.error) {
+    throw new Error(data.error || `Ollama error (HTTP ${r.status})`);
+  }
+
+  const tierLabel = tier.charAt(0).toUpperCase() + tier.slice(1);
+  return {
+    rawText: data.message?.content || '',
+    modelDisplay: `OLC Local · ${tierLabel} (${chosenModel})`
+  };
+}
+
+async function relayModel(modelId, opts) {
+  const { messages, mode, screenSize, source, memoryNotes, recentChats, language, imageAttachments, cwd } = opts;
+  const folder = getFolderContextSummary(cwd).trim();
+  const r = await fetch(`${RELAY_URL}/api/relay`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ modelId, messages, mode, screenSize, source, recentChats, language, imageAttachments, memoryNotes: folder ? [...memoryNotes, folder] : memoryNotes }),
+    signal: AbortSignal.timeout(60000)
+  }).catch(() => null);
+  const j = r ? await r.json().catch(() => null) : null;
+  if (!j?.ok) throw new Error(j?.error || 'The OLC server is offline. Try again later or add your own Gemini key in Account Settings.');
+  return { rawText: j.rawText, modelDisplay: j.modelDisplay };
+}
+
 async function runModelWithFallback(modelId, opts) {
+  const hasOwnKey = PROVIDER_KEYS.some((k) => process.env[k]) || Object.values(opts.customKeys || {}).some(Boolean);
+  if (!hasOwnKey && LOCAL_TOKEN && !modelId.startsWith('olc-local')) return relayModel(modelId, opts);
   const tryPrimary = async () => {
+    if (modelId.startsWith('olc-local')) {
+      const localTier = modelId === 'olc-local-low'
+        ? 'low'
+        : (modelId === 'olc-local-fast'
+          ? 'fast'
+          : (modelId === 'olc-local-high' ? 'high' : 'standard'));
+      return callOllama({ ...opts, tier: localTier });
+    }
     if (modelId === 'olc-codex-high') {
       return callMistral({ ...opts, mistralKey: opts.customKeys?.mistral, geminiKey: opts.customKeys?.gemini });
     }
     if (modelId === 'olc-codex-standard' || modelId === 'olc-codex') {
+      // The free OpenRouter queue often takes longer than its timeout, so Groq goes first.
+      if (!opts.customKeys?.openrouter) {
+        const fast = await callGroq({ ...opts, mode: 'code', groqKey: opts.customKeys?.groq, geminiKey: opts.customKeys?.gemini }).catch(() => null);
+        if (fast) return { ...fast, modelDisplay: 'OLC Codex · Standard' };
+      }
       return callOpenRouter({ ...opts, openRouterKey: opts.customKeys?.openrouter, geminiKey: opts.customKeys?.gemini });
     }
     if (modelId === 'olc-fast-low' || modelId === 'olc-fast-standard' || modelId === 'olc-fast-high' || modelId === 'olc-fast') {
@@ -1205,7 +1269,8 @@ async function runModelWithFallback(modelId, opts) {
     () => callGemini({ ...opts, tier: 'standard', geminiKey: opts.customKeys?.gemini }),
     () => callGroq({ ...opts, groqKey: opts.customKeys?.groq, geminiKey: opts.customKeys?.gemini }),
     () => callOpenRouter({ ...opts, openRouterKey: opts.customKeys?.openrouter, geminiKey: opts.customKeys?.gemini }),
-    () => callSambaNova({ ...opts, tier: 'standard', sambaKey: opts.customKeys?.sambanova, groqKey: opts.customKeys?.groq, geminiKey: opts.customKeys?.gemini })
+    () => callSambaNova({ ...opts, tier: 'standard', sambaKey: opts.customKeys?.sambanova, groqKey: opts.customKeys?.groq, geminiKey: opts.customKeys?.gemini }),
+    () => callCloudflare({ ...opts, geminiKey: opts.customKeys?.gemini })
   ];
   for (const fn of fallbacks) {
     try {
@@ -1224,7 +1289,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key, X-OLC-Admin-Token'
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key, X-OLC-Admin-Token, X-OLC-Local'
     });
     return res.end();
   }
@@ -1233,8 +1298,37 @@ const server = http.createServer(async (req, res) => {
   const pathname = parsedUrl.pathname;
 
   try {
+    const desktop = isDesktopRequest(req);
+    if (!desktop && DESKTOP_ONLY.test(pathname)) {
+      return sendJson(res, 403, { ok: false, error: 'Only available inside OLC Desktop.' });
+    }
+    if (!desktop && req.method === 'POST' && tooManyRequests(req)) {
+      return sendJson(res, 429, { ok: false, error: 'Too many requests. Wait a minute and try again.' });
+    }
+
+    // Model call only, for OLC Desktop installs without their own provider keys.
+    if (pathname === '/api/relay' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (!Array.isArray(b.messages) || !b.messages.length) return sendJson(res, 400, { ok: false, error: 'Messages required.' });
+      const modelId = String(b.modelId || 'olc-auto');
+      if (modelId.startsWith('olc-local')) return sendJson(res, 400, { ok: false, error: 'OLC Local runs on your own computer.' });
+      const out = await runModelWithFallback(modelId, {
+        messages: b.messages,
+        mode: b.mode || 'chat',
+        screenSize: b.screenSize || null,
+        cwd: null,
+        source: b.source === 'web' ? 'web' : 'desktop',
+        memoryNotes: Array.isArray(b.memoryNotes) ? b.memoryNotes.slice(0, 40) : [],
+        recentChats: Array.isArray(b.recentChats) ? b.recentChats.slice(0, 5) : [],
+        language: b.language || null,
+        imageAttachments: Array.isArray(b.imageAttachments) ? b.imageAttachments : [],
+        customKeys: {}
+      });
+      return sendJson(res, 200, { ok: true, ...out });
+    }
+
     if (pathname === '/api/health' && req.method === 'GET') {
-      const size = await osControl.getScreenSize();
+      const size = desktop ? await osControl.getScreenSize() : null;
       return sendJson(res, 200, {
         ok: true,
         app: 'OLC Desktop Bridge',
@@ -1248,7 +1342,11 @@ const server = http.createServer(async (req, res) => {
           { id: 'olc-smart-standard', name: 'OLC Smart · Standard' },
           { id: 'olc-smart-high', name: 'OLC Smart · High' },
           { id: 'olc-codex-standard', name: 'OLC Codex · Standard' },
-          { id: 'olc-codex-high', name: 'OLC Codex · High' }
+          { id: 'olc-codex-high', name: 'OLC Codex · High' },
+          { id: 'olc-local-low', name: 'OLC Local · Low' },
+          { id: 'olc-local-fast', name: 'OLC Local · Fast' },
+          { id: 'olc-local-standard', name: 'OLC Local · Standard' },
+          { id: 'olc-local-high', name: 'OLC Local · High' }
         ]
       });
     }
@@ -1352,21 +1450,69 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      if (!transcript && desktop && !process.env.GROQ_API_KEY && !process.env.GEMINI_API_KEY) {
+        const j = await fetch(`${RELAY_URL}/api/voice/transcribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ audioBase64, mimeType }),
+          signal: AbortSignal.timeout(30000)
+        }).then((r) => r.json()).catch(() => null);
+        if (j?.ok) transcript = j.text;
+      }
+
       if (!transcript) return sendJson(res, 422, { ok: false, error: 'Could not transcribe audio. Speak louder or type below.' });
       return sendJson(res, 200, { ok: true, text: transcript });
     }
 
+    if (pathname === '/api/ollama/pull' && req.method === 'POST') {
+      const body = await readBody(req);
+      const tier = body.tier || 'standard';
+      const ollamaHost = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
+      const tierMap = {
+        low: 'qwen2.5-coder:1.5b',
+        fast: 'qwen2.5-coder:3b',
+        standard: 'qwen2.5-coder:7b',
+        high: 'qwen2.5-coder:14b'
+      };
+      const targetModel = body.model || tierMap[tier] || 'qwen2.5-coder:7b';
+      try {
+        const tagsRes = await fetch(`${ollamaHost}/api/tags`, { signal: AbortSignal.timeout(2500) });
+        if (!tagsRes.ok) throw new Error('Ollama is not responding');
+        const tagsJson = await tagsRes.json().catch(() => ({}));
+        const installed = Array.isArray(tagsJson.models) ? tagsJson.models.map((m) => m.name) : [];
+        if (installed.some((m) => m === targetModel || m.startsWith(targetModel.split(':')[0] + ':'))) {
+          return sendJson(res, 200, { ok: true, status: 'ready', model: targetModel });
+        }
+        const pullRes = await fetch(`${ollamaHost}/api/pull`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: targetModel, stream: false })
+        });
+        const pullJson = await pullRes.json().catch(() => ({}));
+        if (!pullRes.ok || pullJson.error) {
+          throw new Error(pullJson.error || `Failed to pull ${targetModel}`);
+        }
+        return sendJson(res, 200, { ok: true, status: 'installed', model: targetModel });
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: err.message, model: targetModel });
+      }
+    }
+
     if (pathname === '/api/chat' && req.method === 'POST') {
       const body = await readBody(req);
-      const source = body.source === 'web' ? 'web' : 'desktop';
+      const source = desktop && body.source !== 'web' ? 'desktop' : 'web';
       const userEmail = body.userEmail || null;
+
+      const modelId = body.modelId || 'olc-auto';
+      const isLocalModel = String(modelId).startsWith('olc-local');
 
       // Web cannot capture screen; uploaded attachments are allowed on both
       const screenBase64 = source === 'web' ? null : (body.screenshotBase64 || null);
-      const usageCheck = await checkAndTrackUsage(userEmail, Boolean(screenBase64));
-      if (!usageCheck.allowed) return sendJson(res, 402, { ok: false, error: usageCheck.error });
-
-      const modelId = body.modelId || 'olc-auto';
+      let usageCheck = { allowed: true, unlimited: isLocalModel, credits: null };
+      if (!isLocalModel) {
+        usageCheck = await checkAndTrackUsage(userEmail, Boolean(screenBase64));
+        if (!usageCheck.allowed) return sendJson(res, 402, { ok: false, error: usageCheck.error });
+      }
       const lastUserText = body.messages?.[body.messages.length - 1]?.content || '';
       const mode = detectAutoMode(lastUserText, body.mode || 'auto', { source, cwd: body.cwd });
 
@@ -1393,7 +1539,7 @@ const server = http.createServer(async (req, res) => {
 
       if (mode === 'image') {
         const imgRes = await generatePhoto({ prompt: lastUserText, geminiKey: body.customKeys?.gemini });
-        updateLearnedMemory(userEmail, lastUserText).catch(() => {});
+        if (desktop) updateLearnedMemory(userEmail, lastUserText).catch(() => {});
         return sendJson(res, 200, {
           ok: true,
           text: imgRes.text,
@@ -1404,7 +1550,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
       const cwd = source === 'web' ? null : (body.cwd || null);
-      const screenSize = body.screenSize || (await osControl.getScreenSize());
+      const screenSize = body.screenSize || (desktop ? await osControl.getScreenSize() : null);
 
       let finalScreen = screenBase64;
       if (source !== 'web' && body.autoCapture && !finalScreen) {
@@ -1421,9 +1567,9 @@ const server = http.createServer(async (req, res) => {
       }
 
       const [rawMemoryNotes, recentChats, gmailCreds] = await Promise.all([
-        getUserMemory(userEmail),
-        getRecentChatSummaries(userEmail),
-        getGmailCreds(userEmail)
+        desktop ? getUserMemory(userEmail) : [],
+        desktop ? getRecentChatSummaries(userEmail) : [],
+        desktop ? getGmailCreds(userEmail) : null
       ]);
       const gmailInstructions = gmailCreds
         ? [
@@ -1455,7 +1601,7 @@ const server = http.createServer(async (req, res) => {
         });
       };
 
-      const shouldExecute = source !== 'web' && body.executeActions !== false;
+      const shouldExecute = desktop && source !== 'web' && body.executeActions !== false;
       const trimmedLast = String(lastUserText || '').trim();
       if (shouldExecute && (/^!\s*\S/.test(trimmedLast) || /^\/cmd\s+\S/i.test(trimmedLast))) {
         const directCmd = trimmedLast.replace(/^(!|\/cmd)\s*/i, '').trim();
@@ -1604,7 +1750,7 @@ const server = http.createServer(async (req, res) => {
         }).join('\n');
       }
 
-      updateLearnedMemory(userEmail, lastUserText, body.chatTitle || '').catch(() => {});
+      if (desktop) updateLearnedMemory(userEmail, lastUserText, body.chatTitle || '').catch(() => {});
 
       return sendJson(res, 200, {
         ok: true,
@@ -1660,43 +1806,6 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, user: sanitizeUserForClient(user), isAdmin: isAdminUser(user.email, user) });
     }
 
-    if (pathname === '/api/auth/google-callback' && req.method === 'GET') {
-      const email = String(parsedUrl.searchParams.get('email') || '').trim().toLowerCase();
-      if (email && email.includes('@')) {
-        const link = await rtdbRequest(`/google_links/${encodeEmailKey(email)}`);
-        const targetEmail = link?.primaryEmail || email;
-        if (targetEmail) {
-          let user = await getUserRecord(targetEmail);
-          if (!user) {
-            const isAdmin = targetEmail === ADMIN_EMAIL;
-            user = {
-              email: targetEmail,
-              name: targetEmail.split('@')[0],
-              role: isAdmin ? 'admin' : 'user',
-              tier: isAdmin ? 'infinity' : 'free',
-              unlimited: isAdmin,
-              isLifetime: isAdmin,
-              expiresAt: null,
-              authProvider: 'google',
-              linkedGoogleEmail: email,
-              createdAt: Date.now(),
-              updatedAt: Date.now()
-            };
-            await rtdbRequest(`/users/${encodeEmailKey(targetEmail)}`, 'PUT', user);
-          }
-          global.pendingGoogleUser = sanitizeUserForClient(user);
-        }
-      }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end('<!DOCTYPE html><html><body style="background:#141519;color:#f4f4f5;font-family:sans-serif;display:grid;place-items:center;height:100vh"><div><h2>Google Sign-In Checked</h2><p>Return to OLC Desktop.</p></div></body></html>');
-    }
-
-    if (pathname === '/api/auth/google-pending' && req.method === 'GET') {
-      const user = global.pendingGoogleUser || null;
-      global.pendingGoogleUser = null;
-      return sendJson(res, 200, { ok: Boolean(user), user });
-    }
-
     if (pathname === '/api/auth/redeem-login-code' && req.method === 'POST') {
       const body = await readBody(req);
       const code = String(body.code || '').replace(/\D/g, '');
@@ -1710,7 +1819,8 @@ const server = http.createServer(async (req, res) => {
       await rtdbRequest(`/desktop_login_codes/${code}`, 'DELETE').catch(() => {});
       const user = await getUserRecord(rec.email);
       if (!user) return sendJson(res, 404, { ok: false, error: 'Account not found.' });
-      return sendJson(res, 200, { ok: true, user: sanitizeUserForClient(user), isAdmin: isUnlimitedUser(rec.email, user) });
+      const isUnlimited = Boolean(user?.isAdmin || user?.role === 'admin' || String(rec.email || '').toLowerCase() === 'bakipakilaki@gmail.com');
+      return sendJson(res, 200, { ok: true, user: sanitizeUserForClient(user), isAdmin: isUnlimited });
     }
 
     if (pathname === '/api/auth/login' && req.method === 'POST') {
@@ -1730,7 +1840,7 @@ const server = http.createServer(async (req, res) => {
       let user = await getUserRecord(email);
 
       if (email === ADMIN_EMAIL) {
-        const expected = user?.passwordHash || DEFAULT_ADMIN_PASS_HASH;
+        const expected = adminPassHash(user, desktop);
         if (passHash !== expected) {
           return sendJson(res, 401, { ok: false, error: 'Invalid admin password.' });
         }
@@ -1848,7 +1958,7 @@ const server = http.createServer(async (req, res) => {
       const adminEmail = String(body.adminEmail || '').trim().toLowerCase();
       const adminPassword = String(body.adminPassword || '');
       const adminRec = await getUserRecord(ADMIN_EMAIL);
-      const expectedHash = adminRec?.passwordHash || DEFAULT_ADMIN_PASS_HASH;
+      const expectedHash = adminPassHash(adminRec, desktop);
       if (adminEmail !== ADMIN_EMAIL || sha256Hex(adminPassword) !== expectedHash) {
         return sendJson(res, 403, { ok: false, error: 'Admin authentication required.' });
       }
@@ -1893,9 +2003,10 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const code = String(body.code || '').trim().toUpperCase();
       if (!code) return sendJson(res, 400, { ok: false, error: 'Code required' });
+      const store = ensureLocalStore();
       if (store.codes[code]) {
         delete store.codes[code];
-        saveStore();
+        saveLocalStore(store);
       }
       await rtdbRequest(`/codes/${encodeURIComponent(code)}`, 'DELETE');
       return sendJson(res, 200, { ok: true });
@@ -1958,7 +2069,7 @@ const server = http.createServer(async (req, res) => {
       const adminEmail = String(body.adminEmail || '').trim().toLowerCase();
       const adminPassword = String(body.adminPassword || '');
       const adminRec = await getUserRecord(ADMIN_EMAIL);
-      const expectedHash = adminRec?.passwordHash || DEFAULT_ADMIN_PASS_HASH;
+      const expectedHash = adminPassHash(adminRec, desktop);
       if (adminEmail !== ADMIN_EMAIL || sha256Hex(adminPassword) !== expectedHash) {
         return sendJson(res, 403, { ok: false, error: 'Admin authentication required.' });
       }
@@ -1979,7 +2090,7 @@ const server = http.createServer(async (req, res) => {
       const adminEmail = String(body.adminEmail || '').trim().toLowerCase();
       const adminPassword = String(body.adminPassword || '');
       const adminRec = await getUserRecord(ADMIN_EMAIL);
-      const expectedHash = adminRec?.passwordHash || DEFAULT_ADMIN_PASS_HASH;
+      const expectedHash = adminPassHash(adminRec, desktop);
       if (adminEmail !== ADMIN_EMAIL || sha256Hex(adminPassword) !== expectedHash) {
         return sendJson(res, 403, { ok: false, error: 'Admin authentication required.' });
       }
@@ -2009,7 +2120,7 @@ const server = http.createServer(async (req, res) => {
       const adminEmail = String(body.adminEmail || '').trim().toLowerCase();
       const adminPassword = String(body.adminPassword || '');
       const adminRec = await getUserRecord(ADMIN_EMAIL);
-      const expectedHash = adminRec?.passwordHash || DEFAULT_ADMIN_PASS_HASH;
+      const expectedHash = adminPassHash(adminRec, desktop);
       if (adminEmail !== ADMIN_EMAIL || sha256Hex(adminPassword) !== expectedHash) {
         return sendJson(res, 403, { ok: false, error: 'Admin authentication required.' });
       }
@@ -2106,7 +2217,7 @@ const server = http.createServer(async (req, res) => {
       const adminEmail = String(body.adminEmail || '').trim().toLowerCase();
       const adminPassword = String(body.adminPassword || '');
       const adminRec = await getUserRecord(ADMIN_EMAIL);
-      const expectedHash = adminRec?.passwordHash || DEFAULT_ADMIN_PASS_HASH;
+      const expectedHash = adminPassHash(adminRec, desktop);
       if (adminEmail !== ADMIN_EMAIL || sha256Hex(adminPassword) !== expectedHash) {
         return sendJson(res, 403, { ok: false, error: 'Admin authentication required.' });
       }
@@ -2220,7 +2331,6 @@ const server = http.createServer(async (req, res) => {
       const store = ensureLocalStore();
       store.gmail[email] = creds;
       saveLocalStore(store);
-      await rtdbRequest(`/gmail/${encodeEmailKey(email)}`, 'PUT', creds);
       return sendJson(res, 200, { ok: true, gmailEmail, method: accessToken ? 'oauth' : 'app_password' });
     }
 
@@ -2335,6 +2445,19 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`OLC AI server running on http://127.0.0.1:${PORT} (Shortcut: ${getShortcutLabel()})`);
+const ready = new Promise((resolve, reject) => {
+  server.on('error', (err) => {
+    if (err?.code === 'EADDRINUSE' && LOCAL_TOKEN && !server.listening) return server.listen(0, HOST);
+    console.error(err?.code === 'EADDRINUSE' ? `Port ${PORT} is already in use. Stop the old OLC server first.` : err);
+    reject(err);
+    if (!LOCAL_TOKEN) process.exit(1);
+  });
+  server.on('listening', () => {
+    const { port } = server.address();
+    console.log(`OLC AI server running on http://${HOST}:${port}`);
+    resolve(port);
+  });
 });
+server.listen(PORT, HOST);
+
+module.exports = { ready };

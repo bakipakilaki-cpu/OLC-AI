@@ -15,7 +15,6 @@ $GROQ_API_KEY = getenv('GROQ_API_KEY') ?: '';
 $GEMINI_API_KEY = getenv('GEMINI_API_KEY') ?: '';
 $OPENROUTER_API_KEY = getenv('OPENROUTER_API_KEY') ?: '';
 $MISTRAL_API_KEY = getenv('MISTRAL_API_KEY') ?: '';
-$SAMBANOVA_API_KEY = getenv('SAMBANOVA_API_KEY') ?: '';
 $NVIDIA_API_KEY = getenv('NVIDIA_API_KEY') ?: '';
 
 $in = json_decode((string)file_get_contents('php://input'), true);
@@ -44,145 +43,67 @@ function postJson($url, $payload, $headers = []) {
     return [$code, $res ? json_decode($res, true) : null];
 }
 
-if ($modelId === 'olc-codex-high') {
-    $msgs = [['role' => 'system', 'content' => $sys]];
-    foreach ($messages as $m) $msgs[] = ['role' => ($m['role'] === 'assistant' ? 'assistant' : 'user'), 'content' => (string)($m['content'] ?? '')];
-    if ($MISTRAL_API_KEY) {
-        foreach (['codestral-latest', 'mistral-medium-latest', 'mistral-small-latest'] as $mModel) {
-            [$code, $data] = postJson('https://api.mistral.ai/v1/chat/completions', [
-                'model' => $mModel,
-                'messages' => $msgs,
-                'max_tokens' => 4096
-            ], ['Authorization: Bearer ' . $MISTRAL_API_KEY]);
-            $txt = $data['choices'][0]['message']['content'] ?? '';
-            if ($code === 200 && $txt !== '') { echo json_encode(['ok' => true, 'text' => $txt, 'modelDisplay' => 'OLC Codex · High']); exit; }
-        }
-    }
-    if ($OPENROUTER_API_KEY) {
-        foreach (['google/gemma-4-31b-it:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter/free'] as $orModel) {
-            [$code, $data] = postJson('https://openrouter.ai/api/v1/chat/completions', [
-                'model' => $orModel,
-                'messages' => $msgs,
-                'max_tokens' => 4096
-            ], ['Authorization: Bearer ' . $OPENROUTER_API_KEY, 'HTTP-Referer: https://olcai.web.app', 'X-Title: OLC AI']);
-            $txt = $data['choices'][0]['message']['content'] ?? '';
-            if ($code === 200 && $txt !== '') { echo json_encode(['ok' => true, 'text' => $txt, 'modelDisplay' => 'OLC Codex · High']); exit; }
-        }
-    }
-    http_response_code(502); echo json_encode(['ok' => false, 'error' => 'OLC Codex High temporarily unavailable']); exit;
-}
+$NAMES = [
+    'olc-auto' => 'OLC Auto',
+    'olc-fast' => 'OLC Fast · Standard', 'olc-fast-low' => 'OLC Fast · Low', 'olc-fast-standard' => 'OLC Fast · Standard', 'olc-fast-high' => 'OLC Fast · High',
+    'olc-smart-standard' => 'OLC Smart · Standard', 'olc-smart-high' => 'OLC Smart · High',
+    'olc-codex' => 'OLC Codex · Standard', 'olc-codex-standard' => 'OLC Codex · Standard', 'olc-codex-high' => 'OLC Codex · High',
+    'olc-ultra-standard' => 'OLC Ultra · Standard', 'olc-ultra-high' => 'OLC Ultra · High',
+];
+$display = $NAMES[$modelId] ?? 'OLC Smart · Standard';
 
-if ($modelId === 'olc-codex-standard' || $modelId === 'olc-codex') {
-    if (!$OPENROUTER_API_KEY) { http_response_code(500); echo json_encode(['ok' => false, 'error' => 'OPENROUTER_API_KEY not set']); exit; }
-    $msgs = [['role' => 'system', 'content' => $sys]];
-    foreach ($messages as $m) $msgs[] = ['role' => ($m['role'] === 'assistant' ? 'assistant' : 'user'), 'content' => (string)($m['content'] ?? '')];
-    foreach (['google/gemma-4-31b-it:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'openrouter/free'] as $orModel) {
-        [$code, $data] = postJson('https://openrouter.ai/api/v1/chat/completions', [
-            'model' => $orModel,
-            'messages' => $msgs,
-            'max_tokens' => 4096
-        ], ['Authorization: Bearer ' . $OPENROUTER_API_KEY, 'HTTP-Referer: https://olcai.web.app', 'X-Title: OLC AI']);
-        $txt = $data['choices'][0]['message']['content'] ?? '';
-        if ($code === 200 && $txt !== '') { echo json_encode(['ok' => true, 'text' => $txt, 'modelDisplay' => 'OLC Codex · Standard']); exit; }
-    }
-    http_response_code(502); echo json_encode(['ok' => false, 'error' => 'OLC Codex Standard temporarily unavailable']); exit;
-}
-
-if ($modelId === 'olc-ultra-standard' || $modelId === 'olc-ultra-high') {
-    if (!$NVIDIA_API_KEY) { http_response_code(500); echo json_encode(['ok' => false, 'error' => 'NVIDIA_API_KEY not set']); exit; }
-    $msgs = [['role' => 'system', 'content' => $sys]];
-    foreach ($messages as $m) $msgs[] = ['role' => ($m['role'] === 'assistant' ? 'assistant' : 'user'), 'content' => (string)($m['content'] ?? '')];
-    $isHigh = $modelId === 'olc-ultra-high';
-    $nvModels = $isHigh
-        ? ['nvidia/nemotron-3-ultra-550b-a55b', 'mistralai/mistral-large-4-1t-a52b', 'moonshotai/kimi-k3.1-pro']
-        : ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'moonshotai/kimi-k3.1-pro'];
-    foreach ($nvModels as $nvModel) {
-        [$code, $data] = postJson('https://integrate.api.nvidia.com/v1/chat/completions', [
-            'model' => $nvModel,
-            'messages' => $msgs,
-            'max_tokens' => 2048
-        ], ['Authorization: Bearer ' . $NVIDIA_API_KEY]);
-        $txt = $data['choices'][0]['message']['content'] ?? '';
-        if ($code === 200 && $txt !== '') { echo json_encode(['ok' => true, 'text' => $txt, 'modelDisplay' => $isHigh ? 'OLC Ultra · High' : 'OLC Ultra · Standard']); exit; }
-    }
-    http_response_code(502); echo json_encode(['ok' => false, 'error' => 'OLC Ultra temporarily unavailable']); exit;
-}
-
-if ($modelId === 'olc-fast' || $modelId === 'olc-fast-low' || $modelId === 'olc-fast-standard' || $modelId === 'olc-fast-high') {
-    $msgs = [['role' => 'system', 'content' => $sys]];
-    foreach ($messages as $m) $msgs[] = ['role' => ($m['role'] === 'assistant' ? 'assistant' : 'user'), 'content' => (string)($m['content'] ?? '')];
-    $fastDisp = $modelId === 'olc-fast-low' ? 'OLC Fast · Low' : ($modelId === 'olc-fast-high' ? 'OLC Fast · High' : 'OLC Fast · Standard');
-    if ($SAMBANOVA_API_KEY) {
-        $snModels = $modelId === 'olc-fast-low'
-            ? ['MiniMax-M3.1-Flash', 'gemma-4-31B-it']
-            : ($modelId === 'olc-fast-high' ? ['GLM-5.3', 'gpt-oss-120b', 'gemma-4-31B-it'] : ['gemma-4-31B-it', 'gpt-oss-120b']);
-        foreach ($snModels as $snModel) {
-            [$code, $data] = postJson('https://api.sambanova.ai/v1/chat/completions', [
-                'model' => $snModel,
-                'messages' => $msgs,
-                'max_tokens' => $modelId === 'olc-fast-high' ? 4096 : 2048
-            ], ['Authorization: Bearer ' . $SAMBANOVA_API_KEY]);
-            $txt = $data['choices'][0]['message']['content'] ?? '';
-            if ($code === 200 && $txt !== '') { echo json_encode(['ok' => true, 'text' => $txt, 'modelDisplay' => $fastDisp]); exit; }
-        }
-    }
-    if (!$GROQ_API_KEY) { http_response_code(500); echo json_encode(['ok' => false, 'error' => 'Fast engine not configured']); exit; }
-    [$code, $data] = postJson('https://api.groq.com/openai/v1/chat/completions', [
-        'model' => $mode === 'code' ? 'openai/gpt-oss-120b' : 'openai/gpt-oss-20b',
-        'messages' => $msgs,
-        'max_tokens' => 2048
-    ], ['Authorization: Bearer ' . $GROQ_API_KEY]);
-    $txt = $data['choices'][0]['message']['content'] ?? '';
-    if ($code === 200 && $txt !== '') { echo json_encode(['ok' => true, 'text' => $txt, 'modelDisplay' => $fastDisp]); exit; }
-    http_response_code(502); echo json_encode(['ok' => false, 'error' => $data['error']['message'] ?? 'Fast engine error']); exit;
-}
-
-if (!$GEMINI_API_KEY) { http_response_code(500); echo json_encode(['ok' => false, 'error' => 'GEMINI_API_KEY not set']); exit; }
-$isHigh = $modelId === 'olc-smart-high';
-$isAuto = $modelId === 'olc-auto';
-$models = $isHigh
-    ? ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3-flash-preview']
-    : ($isAuto ? ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-2.5-flash'] : ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite']);
+$chat = [['role' => 'system', 'content' => $sys]];
 $contents = [];
 foreach ($messages as $m) {
-    $contents[] = ['role' => ($m['role'] === 'assistant' ? 'model' : 'user'), 'parts' => [['text' => (string)($m['content'] ?? '')]]];
+    $isBot = ($m['role'] ?? '') === 'assistant';
+    $text = (string)($m['content'] ?? '');
+    $chat[] = ['role' => $isBot ? 'assistant' : 'user', 'content' => $text];
+    $contents[] = ['role' => $isBot ? 'model' : 'user', 'parts' => [['text' => $text]]];
 }
 
-foreach ($models as $model) {
-    $gen = ['maxOutputTokens' => 2048];
-    if ($isHigh && strpos($model, 'gemini-3') === 0) $gen['thinkingConfig'] = ['thinkingLevel' => 'LOW'];
-    [$code, $data] = postJson("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . urlencode($GEMINI_API_KEY), [
+// Every provider except Gemini speaks the same chat format.
+function chatCall($url, $key, $model, $chat) {
+    if (!$key) return '';
+    [$code, $data] = postJson($url, ['model' => $model, 'messages' => $chat, 'max_tokens' => 4096], [
+        'Authorization: Bearer ' . $key, 'HTTP-Referer: https://olcai.web.app', 'X-Title: OLC AI'
+    ]);
+    return $code === 200 ? trim((string)($data['choices'][0]['message']['content'] ?? '')) : '';
+}
+function geminiCall($key, $model, $contents, $sys) {
+    if (!$key) return '';
+    [$code, $data] = postJson("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key=" . urlencode($key), [
         'systemInstruction' => ['parts' => [['text' => $sys]]],
         'contents' => $contents,
-        'generationConfig' => $gen
+        'generationConfig' => ['maxOutputTokens' => 4096]
     ]);
-    $txt = $data['candidates'][0]['content']['parts'][0]['text'] ?? '';
-    if ($code === 200 && $txt !== '') {
-        echo json_encode(['ok' => true, 'text' => $txt, 'modelDisplay' => $isHigh ? 'OLC Smart · High' : ($isAuto ? 'OLC Auto' : 'OLC Smart · Standard')]);
-        exit;
-    }
+    if ($code !== 200) return '';
+    return trim(implode('', array_column($data['candidates'][0]['content']['parts'] ?? [], 'text')));
 }
 
-if ($isAuto) {
-    $msgs = [['role' => 'system', 'content' => $sys]];
-    foreach ($messages as $m) $msgs[] = ['role' => ($m['role'] === 'assistant' ? 'assistant' : 'user'), 'content' => (string)($m['content'] ?? '')];
-    if ($SAMBANOVA_API_KEY) {
-        foreach (['MiniMax-M3.1-Flash', 'gemma-4-31B-it'] as $snModel) {
-            [$code, $data] = postJson('https://api.sambanova.ai/v1/chat/completions', [
-                'model' => $snModel, 'messages' => $msgs, 'max_tokens' => 2048
-            ], ['Authorization: Bearer ' . $SAMBANOVA_API_KEY]);
-            $txt = $data['choices'][0]['message']['content'] ?? '';
-            if ($code === 200 && $txt !== '') { echo json_encode(['ok' => true, 'text' => $txt, 'modelDisplay' => 'OLC Auto']); exit; }
-        }
-    }
-    if ($GROQ_API_KEY) {
-        [$code, $data] = postJson('https://api.groq.com/openai/v1/chat/completions', [
-            'model' => 'openai/gpt-oss-20b', 'messages' => $msgs, 'max_tokens' => 2048
-        ], ['Authorization: Bearer ' . $GROQ_API_KEY]);
-        $txt = $data['choices'][0]['message']['content'] ?? '';
-        if ($code === 200 && $txt !== '') { echo json_encode(['ok' => true, 'text' => $txt, 'modelDisplay' => 'OLC Auto']); exit; }
-    }
+$GROQ = 'https://api.groq.com/openai/v1/chat/completions';
+$engines = [
+    'groq-small' => fn() => chatCall($GROQ, $GROQ_API_KEY, 'openai/gpt-oss-20b', $chat),
+    'groq-large' => fn() => chatCall($GROQ, $GROQ_API_KEY, 'openai/gpt-oss-120b', $chat),
+    'gemini-lite' => fn() => geminiCall($GEMINI_API_KEY, 'gemini-3.5-flash-lite', $contents, $sys),
+    'gemini-high' => fn() => geminiCall($GEMINI_API_KEY, 'gemini-3.8-flash', $contents, $sys),
+    'openrouter' => fn() => chatCall('https://openrouter.ai/api/v1/chat/completions', $OPENROUTER_API_KEY, 'openrouter/free', $chat),
+    'mistral' => fn() => chatCall('https://api.mistral.ai/v1/chat/completions', $MISTRAL_API_KEY, 'codestral-latest', $chat),
+    'nvidia' => fn() => chatCall('https://integrate.api.nvidia.com/v1/chat/completions', $NVIDIA_API_KEY, 'nvidia/nemotron-3.5-lightning-30b-a3b', $chat),
+];
+
+if ($modelId === 'olc-codex-high') $first = ['mistral', 'groq-large'];
+elseif (strpos($modelId, 'olc-codex') === 0) $first = ['openrouter', 'groq-large'];
+elseif (strpos($modelId, 'olc-ultra') === 0) $first = ['nvidia', 'gemini-high'];
+elseif ($modelId === 'olc-fast-high' || (strpos($modelId, 'olc-fast') === 0 && $mode === 'code')) $first = ['groq-large'];
+elseif (strpos($modelId, 'olc-fast') === 0) $first = ['groq-small'];
+elseif ($modelId === 'olc-smart-high') $first = ['gemini-high', 'gemini-lite'];
+else $first = ['gemini-lite'];
+
+// The chosen engine first, then anything else that has a key.
+foreach (array_unique(array_merge($first, ['gemini-lite', 'groq-large', 'groq-small', 'openrouter'])) as $name) {
+    $txt = $engines[$name]();
+    if ($txt !== '') { echo json_encode(['ok' => true, 'text' => $txt, 'modelDisplay' => $display]); exit; }
 }
 
 http_response_code(502);
-echo json_encode(['ok' => false, 'error' => 'Smart engine unavailable']);
+echo json_encode(['ok' => false, 'error' => 'OLC is temporarily unavailable. Check the API keys on the server.']);

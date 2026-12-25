@@ -7,7 +7,8 @@
     "start:server": "node server/index.js",
     "start:desktop": "cd desktop && npm start",
     "dev": "node server/index.js",
-    "deploy:hosting": "firebase deploy --only hosting"
+    "deploy:hosting": "firebase deploy --only hosting",
+    "sync:design": "cp web/design.css web/lens.svg web/icon.svg desktop/"
   },
   "keywords": [
     "olc-desktop",

@@ -16,7 +16,7 @@
   const TWENTY_FIVE_MIN_MS = 25 * 60 * 1000;
 
   const state = {
-    bridgeUrl: localStorage.getItem('olc_bridge_url') || 'http://127.0.0.1:47820',
+    bridgeUrl: localStorage.getItem('olc_bridge_url') || 'https://popovici-hp-notebook.tail4bd92c.ts.net',
     bridgeOnline: false,
     mode: 'auto',
     chats: [],
@@ -527,6 +527,8 @@
 
     const chat = state.chats.find((c) => c.id === state.activeChatId);
     Array.from(feed.querySelectorAll('.gpt-turn')).forEach((el) => el.remove());
+    const heading = document.getElementById('webChatHeading');
+    if (heading) heading.textContent = chat?.title || 'New chat';
 
     if (!chat || !chat.messages.length) {
       welcome.classList.remove('hidden');
@@ -547,17 +549,20 @@
         row.className = 'gpt-assistant-row';
         const avatar = document.createElement('div');
         avatar.className = 'gpt-avatar';
-        avatar.textContent = 'O';
+        avatar.setAttribute('aria-hidden', 'true');
         const col = document.createElement('div');
         col.className = 'gpt-assistant-col';
         const meta = document.createElement('div');
         meta.className = 'gpt-meta';
         meta.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
         const metaLbl = document.createElement('span');
-        const words = String(m.content || '').trim().split(/\s+/).filter(Boolean).length;
-        const speedStr = m.durationMs ? ` · ${(m.durationMs / 1000).toFixed(1)}s · ${words}w` : '';
-        metaLbl.textContent = (m.modelDisplay || 'OLC') + speedStr;
+        metaLbl.textContent = m.modelDisplay || 'OLC';
         meta.appendChild(metaLbl);
+        if (m.durationMs) {
+          const took = document.createElement('small');
+          took.textContent = `${(m.durationMs / 1000).toFixed(1)} s`;
+          meta.appendChild(took);
+        }
         if (m.execSummary) {
           const badge = document.createElement('span');
           badge.className = 'exec-badge';
@@ -591,6 +596,14 @@
           setTimeout(() => { copyReplyBtn.textContent = 'Copy'; }, 1400);
         };
         actionsRight.appendChild(copyReplyBtn);
+        if (m.content && m.content !== 'Thinking...') {
+          const reportBtn = document.createElement('button');
+          reportBtn.type = 'button';
+          reportBtn.className = 'copy-msg-btn';
+          reportBtn.textContent = 'Report';
+          reportBtn.onclick = () => openReportDialog(m);
+          actionsRight.appendChild(reportBtn);
+        }
         meta.appendChild(actionsRight);
         col.appendChild(meta);
         renderRichContent(col, m.content);
@@ -637,6 +650,82 @@
       feed.appendChild(turn);
     });
     feed.scrollTop = feed.scrollHeight;
+  }
+
+  let reportedMessage = null;
+
+  function openReportDialog(message) {
+    reportedMessage = message;
+    document.getElementById('reportFeedback').textContent = '';
+    document.getElementById('reportSendBtn').disabled = false;
+    document.getElementById('reportDialog').showModal();
+  }
+
+  async function sendReport() {
+    const fb = document.getElementById('reportFeedback');
+    const btn = document.getElementById('reportSendBtn');
+    const id = 'rep_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    btn.disabled = true;
+    try {
+      await rtdb(`/reports/${id}`, 'PUT', {
+        id,
+        reason: document.getElementById('reportReason').value,
+        details: document.getElementById('reportDetails').value.trim().slice(0, 500),
+        content: String(reportedMessage?.content || '').slice(0, 4000),
+        imageUrl: /^https:/.test(reportedMessage?.imageDataUrl || '') ? reportedMessage.imageDataUrl : null,
+        modelDisplay: reportedMessage?.modelDisplay || 'OLC',
+        createdAt: Date.now()
+      });
+      document.getElementById('reportDetails').value = '';
+      fb.textContent = 'Report sent. Thank you.';
+      fb.className = 'feedback-line ok';
+      setTimeout(() => document.getElementById('reportDialog').close(), 1200);
+    } catch (_) {
+      fb.textContent = 'The report was not sent. Check your connection and try again.';
+      fb.className = 'feedback-line err';
+      btn.disabled = false;
+    }
+  }
+
+  async function deleteAccount() {
+    const fb = document.getElementById('deleteAccountFeedback');
+    const btn = document.getElementById('deleteAccountConfirmBtn');
+    const fail = (text) => { fb.textContent = text; fb.className = 'feedback-line err'; };
+    const email = state.user?.email;
+    if (!email) return;
+    if (email === ADMIN_EMAIL) return fail('The admin account cannot be deleted here.');
+    if (document.getElementById('deleteAccountInput').value.trim().toLowerCase() !== email) {
+      return fail('Type your account email exactly to confirm.');
+    }
+    btn.disabled = true;
+    try {
+      const key = encodeEmailKey(email);
+      const rec = await rtdb(`/users/${key}`);
+      if (rec?.passwordHash && rec.passwordHash !== (await sha256(document.getElementById('deleteAccountPass').value))) {
+        return fail('Incorrect password.');
+      }
+      stopRemotePolling();
+      const [keys, sites] = await Promise.all([rtdb('/api_keys'), rtdb('/sites')]);
+      const owned = (all, node) => Object.entries(all || {})
+        .filter(([, v]) => v?.ownerEmail === email).map(([id]) => `/${node}/${encodeURIComponent(id)}`);
+      const paths = [`/chats/${key}`, `/memory/${key}`, `/usage/${key}`, `/remote/${key}`,
+        ...owned(keys, 'api_keys'), ...owned(sites, 'sites')];
+      const google = rec?.linkedGoogleEmail || state.user.linkedGoogleEmail;
+      if (google) paths.push(`/google_links/${encodeEmailKey(google)}`);
+      await Promise.all(paths.map((p) => rtdb(p, 'DELETE')));
+      // Last, so a failed attempt can be repeated while still signed in.
+      await rtdb(`/users/${key}`, 'DELETE');
+      document.getElementById('deleteAccountDialog').close();
+      document.getElementById('logoutBtn').click();
+      const gate = document.getElementById('gateFeedback');
+      gate.textContent = 'Your account and its data were deleted.';
+      gate.className = 'feedback-line ok';
+    } catch (_) {
+      startRemotePolling();
+      fail('The account was not fully deleted. Check your connection and try again.');
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   function renderUploadChips() {
@@ -711,66 +800,63 @@
     let attempts;
     if (modelId === 'olc-auto') {
       attempts = [
-        { model: 'gemini-2.5-flash-lite', display: 'OLC Auto', switchedToFast: false },
-        { model: 'gemini-2.0-flash-lite', display: 'OLC Auto', switchedToFast: false },
-        { model: 'gemini-2.5-flash', display: 'OLC Auto', switchedToFast: false }
+        { model: 'gemini-3.5-flash-lite', display: 'OLC Auto', switchedToFast: false },
+        { model: 'gemini-3.5-flash', display: 'OLC Auto', switchedToFast: false }
       ];
     } else if (modelId === 'olc-fast' || modelId === 'olc-fast-low' || modelId === 'olc-fast-standard' || modelId === 'olc-fast-high') {
       const fastDisp = modelId === 'olc-fast-low' ? 'OLC Fast · Low' : (modelId === 'olc-fast-high' ? 'OLC Fast · High' : 'OLC Fast · Standard');
       attempts = [
-        { model: 'gemini-2.5-flash-lite', display: fastDisp, switchedToFast: false },
-        { model: 'gemini-2.0-flash-lite', display: fastDisp, switchedToFast: false },
-        { model: 'gemini-2.5-flash', display: fastDisp, switchedToFast: false }
+        { model: 'gemini-3.5-flash-lite', display: fastDisp, switchedToFast: false },
+        { model: 'gemini-3.5-flash', display: fastDisp, switchedToFast: false }
       ];
     } else if (modelId === 'olc-ultra-high') {
       attempts = [
-        { model: 'gemini-2.5-flash', display: 'OLC Ultra · High', switchedToFast: false },
-        { model: 'gemini-2.5-pro', display: 'OLC Ultra · High', switchedToFast: false },
-        { model: 'gemini-2.0-flash', display: 'OLC Ultra · High', switchedToFast: false }
+        { model: 'gemini-3.5-flash', display: 'OLC Ultra · High', switchedToFast: false },
+        { model: 'gemini-3.5-flash-lite', display: 'OLC Ultra · High', switchedToFast: false }
       ];
     } else if (modelId === 'olc-ultra-standard') {
       attempts = [
-        { model: 'gemini-2.5-flash', display: 'OLC Ultra · Standard', switchedToFast: false },
-        { model: 'gemini-2.0-flash', display: 'OLC Ultra · Standard', switchedToFast: false },
-        { model: 'gemini-2.5-flash-lite', display: 'OLC Ultra · Standard', switchedToFast: false }
+        { model: 'gemini-3.5-flash-lite', display: 'OLC Ultra · Standard', switchedToFast: false },
+        { model: 'gemini-3.5-flash', display: 'OLC Ultra · Standard', switchedToFast: false }
       ];
     } else if (modelId === 'olc-codex-high') {
       attempts = [
-        { model: 'gemini-2.5-flash', display: 'OLC Codex · High', switchedToFast: false },
-        { model: 'gemini-2.5-pro', display: 'OLC Codex · High', switchedToFast: false },
-        { model: 'gemini-2.0-flash', display: 'OLC Codex · High', switchedToFast: false }
+        { model: 'gemini-3.5-flash', display: 'OLC Codex · High', switchedToFast: false },
+        { model: 'gemini-3.5-flash-lite', display: 'OLC Codex · High', switchedToFast: false }
       ];
     } else if (modelId === 'olc-codex-standard' || modelId === 'olc-codex') {
       attempts = [
-        { model: 'gemini-2.5-flash', display: 'OLC Codex · Standard', switchedToFast: false },
-        { model: 'gemini-2.0-flash', display: 'OLC Codex · Standard', switchedToFast: false },
-        { model: 'gemini-2.5-flash-lite', display: 'OLC Codex · Standard', switchedToFast: false }
+        { model: 'gemini-3.5-flash-lite', display: 'OLC Codex · Standard', switchedToFast: false },
+        { model: 'gemini-3.5-flash', display: 'OLC Codex · Standard', switchedToFast: false }
       ];
     } else if (modelId === 'olc-smart-high') {
       attempts = [
-        { model: 'gemini-2.5-flash', display: 'OLC Smart · High', switchedToFast: false },
-        { model: 'gemini-2.5-pro', display: 'OLC Smart · High', switchedToFast: false },
-        { model: 'gemini-2.5-flash-lite', display: 'OLC Fast 1.0.0', switchedToFast: true }
+        { model: 'gemini-3.5-flash', display: 'OLC Smart · High', switchedToFast: false },
+        { model: 'gemini-3.5-flash-lite', display: 'OLC Fast 1.0.0', switchedToFast: true }
       ];
     } else {
       attempts = [
-        { model: 'gemini-2.5-flash', display: 'OLC Smart · Standard', switchedToFast: false },
-        { model: 'gemini-2.0-flash', display: 'OLC Smart · Standard', switchedToFast: false },
-        { model: 'gemini-2.5-flash-lite', display: 'OLC Fast 1.0.0', switchedToFast: true }
+        { model: 'gemini-3.5-flash-lite', display: 'OLC Smart · Standard', switchedToFast: false },
+        { model: 'gemini-3.5-flash', display: 'OLC Smart · Standard', switchedToFast: false }
       ];
     }
 
+    let lastBrowserErr = '';
     for (const item of attempts) {
       try {
+        const isAuto = modelId === 'olc-auto';
         const model = getGenerativeModel(ai, {
           model: item.model,
           systemInstruction: sys,
           generationConfig: {
-            maxOutputTokens: 2048,
-            temperature: mode === 'code' ? 0.2 : 0.55
+            maxOutputTokens: isAuto ? 1024 : 8192,
+            temperature: isAuto ? 0.85 : (mode === 'code' ? 0.2 : 0.45)
           }
         });
-        const result = await model.generateContent({ contents });
+        const result = await Promise.race([
+          model.generateContent({ contents }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('OLC AI took too long to answer. Try again.')), 20000))
+        ]);
         const rawText = result?.response?.text?.()?.trim() || '';
         if (rawText) {
           if (item.switchedToFast) {
@@ -782,9 +868,11 @@
             modelDisplay: item.display
           };
         }
-      } catch (_) {}
+      } catch (err) {
+        lastBrowserErr = err?.message || lastBrowserErr;
+      }
     }
-    throw new Error('OLC AI is temporarily busy. Please try again in a moment.');
+    throw new Error(lastBrowserErr || 'Unable to reach OLC AI.');
   }
 
   function isImageRequest(text, mode) {
@@ -845,6 +933,15 @@
   }
 
   async function directBrowserAI({ modelId, messages, mode, attachments, language, webSearch, personaPrompt }) {
+    // Both run on the user's own hardware, so they come before any cloud path.
+    if (modelId === 'olc-webllm') {
+      const res = await window.olcRunWebLLM(messages);
+      return { text: res.text, modelDisplay: res.modelDisplay };
+    }
+    if (String(modelId).startsWith('olc-local')) {
+      throw new Error('OLC Local is free & unlimited, but only works in OLC Desktop or when Remote is connected.');
+    }
+
     const groqKey = localStorage.getItem('olc_byok_groq') || '';
     const geminiKey = localStorage.getItem('olc_byok_gemini') || '';
     const lastText = messages?.[messages.length - 1]?.content || '';
@@ -925,7 +1022,7 @@
     if (modelId === 'olc-codex-standard' || modelId === 'olc-codex') {
       const orKey = localStorage.getItem('olc_byok_openrouter') || '';
       if (orKey) {
-        for (const orModel of ['qwen/qwen3-coder:free', 'meta-llama/llama-3.3-70b-instruct:free', 'openrouter/free']) {
+        for (const orModel of ['openrouter/free']) {
           const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${orKey}`, 'HTTP-Referer': 'https://olcai.web.app', 'X-Title': 'OLC Web' },
@@ -977,14 +1074,14 @@
         'olc-codex-standard': 'OLC Codex · Standard'
       };
       const models = modelId === 'olc-auto'
-        ? ['gemini-2.5-flash-lite', 'gemini-2.0-flash-lite', 'gemini-2.5-flash']
+        ? ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
         : (isHigh
-          ? ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash']
-          : ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite']);
+          ? ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
+          : ['gemini-3.5-flash-lite', 'gemini-3.8-flash']);
 
       let lastErr = 'Smart engine error';
       for (const model of models) {
-        const genConfig = { maxOutputTokens: 2048 };
+        const genConfig = { maxOutputTokens: modelId === 'olc-auto' ? 1024 : 8192 };
         if (isHigh && model.startsWith('gemini-3')) genConfig.thinkingConfig = { thinkingLevel: 'LOW' };
         const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`, {
           method: 'POST',
@@ -1488,7 +1585,7 @@
     const rawModelId = document.getElementById('wsModelSelect').value;
     const tier = isUnlimitedUser(state.user) ? 'max' : (state.user?.tier || 'free');
     const modelId = tier === 'free'
-      ? 'olc-auto'
+      ? (/^olc-(webllm|local)/.test(rawModelId) ? rawModelId : 'olc-auto')
       : (tier === 'pro' && (rawModelId === 'olc-ultra-high' || rawModelId === 'olc-codex-high')
         ? (rawModelId === 'olc-ultra-high' ? 'olc-ultra-standard' : 'olc-codex-standard')
         : rawModelId);
@@ -1504,7 +1601,7 @@
     try {
       await checkWebUsageLimit();
       let res;
-      if (state.bridgeOnline) {
+      if (state.bridgeOnline && !/^olc-(webllm|local)/.test(modelId)) {
         try {
           const r = await fetch(`${state.bridgeUrl}/api/chat`, {
             method: 'POST',
@@ -1577,8 +1674,7 @@
     } catch (err) {
       if (myToken === state.activeRunToken && !state.webAborted) {
         const rawErr = String(err?.message || 'Request failed');
-        const isUpstreamErr = /firebasevertexai|generativelanguage|AI\/fetch-error|high demand|\[50\d/i.test(rawErr);
-        replyText = isUpstreamErr ? 'OLC AI is temporarily busy. Please try again in a moment.' : rawErr;
+        replyText = rawErr;
         chat.messages.pop();
         chat.messages.push({ role: 'assistant', content: replyText, modelDisplay: 'OLC' });
       }
@@ -1638,7 +1734,7 @@
       document.getElementById('usageMsgText').textContent = `${credits} Credits`;
       document.getElementById('usageMsgBar').style.width = `${Math.min(100, Math.max(4, Math.round((credits / 100) * 100)))}%`;
     }
-    refreshApiKeys();
+    state.refreshApiKeys?.();
 
     const memList = document.getElementById('memoryList');
     memList.innerHTML = state.memoryNotes.length
@@ -1940,7 +2036,7 @@
     const submitBtn = document.getElementById('gateSubmitBtn');
     const fb = document.getElementById('gateFeedback');
     if (title) title.textContent = isReg ? 'Create your OLC account' : 'Welcome back';
-    if (submitBtn) submitBtn.textContent = isReg ? 'Create Account' : 'Sign In';
+    if (submitBtn) submitBtn.textContent = isReg ? 'Create account' : 'Sign in';
     if (fb) {
       fb.textContent = '';
       fb.className = 'feedback-line';
@@ -2019,12 +2115,16 @@
     persistUserSession(true);
 
     if (new URLSearchParams(window.location.search).get('desktop_auth') === '1') {
-      window.location.href = `http://127.0.0.1:47820/api/auth/google-callback?email=${encodeURIComponent(clean)}`;
-      return;
+      // OLC Desktop signs in with the one-time code from the Account page.
+      history.replaceState(null, '', '/');
+      updateGateAndShell();
+      switchTab('account');
+      document.getElementById('genDesktopCodeBtn')?.click();
+      document.getElementById('desktopLoginCodeBox')?.scrollIntoView({ block: 'center' });
+    } else {
+      updateGateAndShell();
+      switchTab('workspace');
     }
-
-    updateGateAndShell();
-    switchTab('workspace');
     await Promise.all([loadUserChatsAndMemory(), refreshAccountView()]);
     await processPendingRedeem();
   }
@@ -2119,14 +2219,20 @@
     const fb = document.getElementById('gateFeedback');
     const btn = document.getElementById('googleSoonBtn');
     try {
-      if (btn) btn.disabled = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.classList.add('is-verifying');
+      }
       if (fb) { fb.textContent = 'Opening Google OAuth...'; fb.className = 'feedback-line'; }
       const googleEmail = await runGoogleOAuthFlow('login');
       if (googleEmail) await loginWithLinkedGoogleEmail(googleEmail);
     } catch (err) {
       if (fb) { fb.textContent = formatGoogleOAuthError(err); fb.className = 'feedback-line err'; }
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('is-verifying');
+      }
     }
   }
 
@@ -2240,7 +2346,7 @@
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = state.authMode === 'register' ? 'Create Account' : 'Sign In';
+        submitBtn.textContent = state.authMode === 'register' ? 'Create account' : 'Sign in';
       }
     }
   }
@@ -2485,6 +2591,16 @@
       updateGateAndShell();
     });
 
+    document.getElementById('reportSendBtn')?.addEventListener('click', sendReport);
+    document.getElementById('deleteAccountBtn')?.addEventListener('click', () => {
+      document.getElementById('deleteAccountInput').value = '';
+      document.getElementById('deleteAccountPass').value = '';
+      document.getElementById('deleteAccountFeedback').textContent = '';
+      document.getElementById('deleteAccountDialog').showModal();
+    });
+    document.getElementById('deleteAccountConfirmBtn')?.addEventListener('click', deleteAccount);
+    document.querySelectorAll('dialog [data-close-dialog]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+
     document.getElementById('changePassBtn')?.addEventListener('click', async () => {
       const curr = document.getElementById('currPassInput').value;
       const next = document.getElementById('newPassInput').value;
@@ -2545,6 +2661,7 @@
       refreshAccountView();
     });
 
+    state.refreshApiKeys = refreshApiKeys;
     async function refreshApiKeys() {
       if (!state.user?.email) return;
       const listEl = document.getElementById('apiKeysList');
@@ -2633,15 +2750,19 @@
       const lines = [];
       const patch = {};
 
-      const isCreditsCode = tier === 'credits';
+      const codeTypeVal = document.getElementById('genCodeType')?.value || 'subscription';
+      const isCreditsCode = tier === 'credits' || codeTypeVal.startsWith('credits_');
+      const finalCreditsAmount = codeTypeVal.startsWith('credits_')
+        ? Number(codeTypeVal.split('_')[1] || creditsAmount)
+        : (isCreditsCode ? creditsAmount : (tier === 'pro' ? 25 : 0));
       for (let i = 0; i < count; i++) {
         const c = gen11Char(existingSet);
         existingSet.add(c);
         patch[c] = {
           code: c,
           type: isCreditsCode ? 'credits' : 'tier',
-          creditsAmount: isCreditsCode ? creditsAmount : 0,
-          tier,
+          creditsAmount: finalCreditsAmount,
+          tier: isCreditsCode ? 'credits' : tier,
           durationDays: durationVal === 'lifetime' ? null : Number(durationVal),
           source: 'bytestore.web.app',
           status: 'unused',
@@ -3092,3 +3213,33 @@
 
   bootApp();
 })();
+
+// ===== OLC WEB (FREE WEBLLM) & OLC LOCAL GUARD =====
+window.olcRunWebLLM = async function olcRunWebLLM(messages, onProgress) {
+  if (!navigator.gpu) {
+    throw new Error('WebGPU is not supported in this browser. Use Chrome/Edge/Safari 18+ for OLC Web (Free · WebLLM).');
+  }
+  if (!window.__olcWebLlmEngine) {
+    const webllm = await import('https://esm.run/@mlc-ai/web-llm');
+    const modelId = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
+    window.__olcWebLlmEngine = await webllm.CreateMLCEngine(modelId, {
+      initProgressCallback: (report) => {
+        if (typeof onProgress === 'function' && report?.text) {
+          onProgress(report.text);
+        }
+      }
+    });
+  }
+  const reply = await window.__olcWebLlmEngine.chat.completions.create({
+    messages: (messages || []).map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: String(m.content || '')
+    })),
+    max_tokens: 1024,
+    temperature: 0.5
+  });
+  return {
+    text: reply?.choices?.[0]?.message?.content || '',
+    modelDisplay: 'OLC Web (Free · WebLLM)'
+  };
+};

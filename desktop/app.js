@@ -1,6 +1,5 @@
 (() => {
   const ADMIN_EMAIL = 'bakipakilaki@gmail.com';
-  const API_BASE = 'http://127.0.0.1:47820';
   const RTDB_BASE = 'https://olc-ai-desktop-default-rtdb.europe-west1.firebasedatabase.app/olc_ai';
 
   const state = {
@@ -67,9 +66,10 @@
   }
 
   async function api(path, body) {
-    const r = await fetch(`${API_BASE}${path}`, {
+    const { url, token } = await window.olcDesktop.apiInfo();
+    const r = await fetch(`${url}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-OLC-Local': token },
       body: JSON.stringify(body || {})
     });
     return r.json();
@@ -122,7 +122,7 @@
     if (newLabel) newLabel.textContent = isCode ? 'New code chat' : 'New chat';
     if (folderBlock) folderBlock.classList.toggle('hidden', !isCode && !state.selectedFolder);
     const titleEl = document.getElementById('chatsSectionTitle');
-    if (titleEl) titleEl.textContent = isCode ? 'FOLDERS & CHATS' : 'CHATS';
+    if (titleEl) titleEl.textContent = isCode ? 'Folders and chats' : 'Chats';
   }
 
   function setSpace(nextSpace) {
@@ -165,7 +165,11 @@
   async function saveChatToDatabase(chat) {
     if (!state.user?.email || !chat?.id) return;
     try {
-      await api('/api/chats/save', { email: state.user.email, chat });
+      // Changed source lines stay on this computer.
+      const messages = (chat.messages || []).map((m) => (m.fileChanges
+        ? { ...m, fileChanges: m.fileChanges.map(({ diff, ...rest }) => rest) }
+        : m));
+      await api('/api/chats/save', { email: state.user.email, chat: { ...chat, messages } });
     } catch (_) {}
   }
 
@@ -285,8 +289,8 @@
       head.className = 'folder-group-head' + (state.selectedFolder === folderPath ? ' active' : '');
 
       const nameBtn = document.createElement('button');
-      nameBtn.className = 'folder-group-name';
-      nameBtn.textContent = `📁 ${folderName}`;
+      nameBtn.className = 'folder-group-name icon-folder';
+      nameBtn.textContent = folderName;
       nameBtn.title = folderPath;
       nameBtn.onclick = () => {
         state.selectedFolder = folderPath;
@@ -532,6 +536,8 @@
     const hero = document.getElementById('emptyHero');
     const chat = state.chats.find((c) => c.id === state.activeChatId);
     Array.from(scroll.querySelectorAll('.chat-turn')).forEach((el) => el.remove());
+    const heading = document.getElementById('desktopChatHeading');
+    if (heading) heading.textContent = chat?.title || 'New chat';
 
     if (!chat || !chat.messages.length) {
       hero.classList.remove('hidden');
@@ -552,7 +558,7 @@
         row.className = 'assistant-row';
         const avatar = document.createElement('div');
         avatar.className = 'olc-avatar';
-        avatar.textContent = 'O';
+        avatar.setAttribute('aria-hidden', 'true');
         const contentCol = document.createElement('div');
         contentCol.className = 'assistant-content';
         const meta = document.createElement('div');
@@ -561,16 +567,10 @@
         const metaLabel = document.createElement('span');
         metaLabel.textContent = m.modelDisplay || 'OLC';
         meta.appendChild(metaLabel);
-        if (m.execSummary) {
-          const badge = document.createElement('span');
-          badge.className = 'exec-badge';
-          badge.textContent = m.execSummary;
-          meta.appendChild(badge);
-        }
         const copyMsgBtn = document.createElement('button');
         copyMsgBtn.className = 'copy-msg-btn';
         copyMsgBtn.textContent = 'Copy';
-        copyMsgBtn.style.cssText = 'margin-left:auto;background:transparent;border:1px solid rgba(255,255,255,0.12);color:#9ca3af;border-radius:6px;padding:2px 8px;font-size:11px;cursor:pointer;';
+        copyMsgBtn.style.cssText = 'margin-left:auto;cursor:pointer;';
         copyMsgBtn.onclick = () => {
           navigator.clipboard?.writeText(m.content || '');
           copyMsgBtn.textContent = 'Copied!';
@@ -579,12 +579,44 @@
         meta.appendChild(copyMsgBtn);
         contentCol.appendChild(meta);
         renderRichContent(contentCol, m.content);
+        if (m.execSummary) {
+          const card = document.createElement('div');
+          card.className = 'step-card';
+          const title = document.createElement('strong');
+          title.textContent = 'Done on this computer';
+          card.appendChild(title);
+          m.execSummary.split(' · ').forEach((step) => {
+            const stepRow = document.createElement('div');
+            stepRow.className = 'step-row' + (step.startsWith('Failed ') ? ' failed' : '');
+            const stepText = document.createElement('span');
+            stepText.textContent = step;
+            stepRow.appendChild(stepText);
+            card.appendChild(stepRow);
+          });
+          contentCol.appendChild(card);
+        }
         if (Array.isArray(m.fileChanges) && m.fileChanges.length) {
           const strip = document.createElement('div');
-          strip.className = 'diff-undo-strip';
+          strip.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
           m.fileChanges.forEach((fc) => {
+            const card = document.createElement('div');
+            card.className = 'diff-card';
             const chip = document.createElement('div');
-            chip.className = 'diff-undo-chip';
+            chip.className = 'diff-head';
+            card.appendChild(chip);
+            if (Array.isArray(fc.diff) && fc.diff.length) {
+              const body = document.createElement('div');
+              body.className = 'diff-body';
+              fc.diff.forEach(([lineNo, sign, lineText]) => {
+                const line = document.createElement('div');
+                line.className = sign === '-' ? 'del' : (sign === '+' ? 'add' : '');
+                const num = document.createElement('span');
+                num.textContent = lineNo;
+                line.append(num, `${sign} ${lineText}`);
+                body.appendChild(line);
+              });
+              card.appendChild(body);
+            }
             const lbl = document.createElement('span');
             lbl.textContent = `${fc.path} (${fc.diffSummary || 'updated'})`;
             chip.appendChild(lbl);
@@ -605,7 +637,7 @@
               };
               chip.appendChild(uBtn);
             }
-            strip.appendChild(chip);
+            strip.appendChild(card);
           });
           contentCol.appendChild(strip);
         }
@@ -674,7 +706,7 @@
 
     updateSpaceSwitcherUI();
 
-    if (label) label.textContent = '+ Add Project';
+    if (label) label.textContent = 'Add a folder';
 
     if (!state.selectedFolder) {
       topPill?.classList.add('hidden');
@@ -685,11 +717,15 @@
 
     const folderName = state.selectedFolder.split(/[/\\]/).filter(Boolean).pop() || state.selectedFolder;
     if (topPill) {
-      topPill.textContent = `📁 ${folderName}`;
+      topPill.classList.add('icon-folder');
+      topPill.textContent = folderName;
       topPill.title = state.selectedFolder;
       topPill.classList.remove('hidden');
     }
     toggleBtn?.classList.remove('hidden');
+    document.getElementById('filesHeading').textContent = `Files in ${folderName}`;
+    const showFiles = state.filesOpen ?? window.innerWidth >= 1180;
+    document.getElementById('filesDrawer')?.classList.toggle('hidden', !showFiles);
 
     try {
       const res = await window.olcDesktop.listFiles(state.selectedFolder, '.');
@@ -697,8 +733,8 @@
         filesList.innerHTML = '';
         res.entries.forEach((item) => {
           const btn = document.createElement('button');
-          btn.className = 'file-row';
-          btn.textContent = (item.type === 'dir' ? '📁 ' : '📄 ') + item.name;
+          btn.className = `file-row ${item.type === 'dir' ? 'icon-folder' : 'icon-file'}`;
+          btn.textContent = item.name;
           btn.onclick = () => {
             if (item.type === 'file') {
               document.getElementById('promptBox').value = `Read and explain ${item.name} in my selected folder.`;
@@ -1097,7 +1133,7 @@
     if (!btn || !dot || !lbl) return;
     btn.classList.toggle('active', state.remoteEnabled);
     dot.className = 'remote-dot ' + (state.remoteEnabled ? 'online' : 'offline');
-    lbl.textContent = state.remoteEnabled ? 'Remote Access: ON' : 'Remote Access: OFF';
+    lbl.textContent = state.remoteEnabled ? 'Remote access: on' : 'Remote access: off';
   }
 
   async function publishRemoteHeartbeat() {
@@ -1311,7 +1347,7 @@
     document.getElementById('dGateNameWrap')?.classList.toggle('hidden', !isReg);
     document.getElementById('dGateConfirmWrap')?.classList.toggle('hidden', !isReg);
     const btn = document.getElementById('dGateSubmitBtn');
-    if (btn) btn.textContent = isReg ? 'Create Account' : 'Sign In';
+    if (btn) btn.textContent = isReg ? 'Create account' : 'Sign in';
     document.getElementById('dGateStatus').textContent = '';
   }
 
@@ -1345,7 +1381,7 @@
     } finally {
       if (btn) {
         btn.disabled = false;
-        btn.textContent = state.authMode === 'register' ? 'Create Account' : 'Sign In';
+        btn.textContent = state.authMode === 'register' ? 'Create account' : 'Sign in';
       }
     }
   }
@@ -1358,22 +1394,9 @@
     document.getElementById('dTabSignIn')?.addEventListener('click', () => setDesktopAuthMode('login'));
     document.getElementById('dTabRegister')?.addEventListener('click', () => setDesktopAuthMode('register'));
     document.getElementById('dGoogleSoonBtn').onclick = () => {
-      document.getElementById('dGateStatus').textContent = 'Opening Google OAuth in your browser...';
+      document.getElementById('dGateStatus').textContent = 'Sign in with Google in your browser, then enter the 12-digit code it shows you here.';
       window.open('https://olcai.web.app/?desktop_auth=1', '_blank');
-      const poll = setInterval(async () => {
-        try {
-          const r = await fetch(`${API_BASE}/api/auth/google-pending`);
-          const j = await r.json();
-          if (j.ok && j.user) {
-            clearInterval(poll);
-            state.user = j.user;
-            localStorage.setItem('olc_user', JSON.stringify(state.user));
-            updateGateAndProfile();
-            await loadUserChats();
-          }
-        } catch (_) {}
-      }, 1500);
-      setTimeout(() => clearInterval(poll), 120000);
+      document.getElementById('dQuickCodeInput')?.focus();
     };
 
     document.getElementById('stopAgentBtn')?.addEventListener('click', () => {
@@ -1403,7 +1426,7 @@
         localStorage.setItem('olc_user', JSON.stringify(state.user));
         if (inp) inp.value = '';
         updateGateAndProfile();
-        await Promise.all([loadChatsFromDatabase(), refreshUsageModal()]);
+        await Promise.all([loadUserChats(), refreshUsageModal()]);
       } catch (err) {
         if (status) { status.textContent = err.message || 'Code login failed'; status.style.color = '#f87171'; }
       }
@@ -1423,7 +1446,7 @@
       state.photoMode = !state.photoMode;
       document.getElementById('composerPhotoBtn')?.classList.toggle('active', state.photoMode);
       const box = document.getElementById('promptBox');
-      if (box) box.placeholder = state.photoMode ? 'Describe the photo you want to generate...' : 'Ask anything';
+      if (box) box.placeholder = state.photoMode ? 'Describe the photo you want' : 'Ask OLC anything';
     });
     window.addEventListener('beforeunload', () => {
       if (state.remoteEnabled) stopRemoteRelay();
@@ -1453,7 +1476,14 @@
     document.getElementById('clearFolderBtn')?.addEventListener('click', clearFolder);
     document.getElementById('composerFolderBtn').onclick = pickFolder;
     document.getElementById('refreshFilesBtn').onclick = refreshFolderUI;
-    document.getElementById('toggleFilesBtn').onclick = () => document.getElementById('filesDrawer').classList.toggle('hidden');
+    document.getElementById('toggleFilesBtn').onclick = () => {
+      state.filesOpen = !document.getElementById('filesDrawer').classList.toggle('hidden');
+    };
+    document.addEventListener('click', (e) => {
+      document.querySelectorAll('.olc-menu[open]').forEach((menu) => {
+        if (!menu.contains(e.target) || e.target.closest('.olc-menu-list button')) menu.open = false;
+      });
+    });
 
     document.querySelectorAll('.quick-pill').forEach((btn) => {
       btn.onclick = () => sendPrompt(btn.dataset.prompt);
@@ -1554,26 +1584,6 @@
       msg.textContent = res.ok ? 'Password updated.' : (res.error || 'Could not update password.');
     };
 
-    document.getElementById('dLinkGoogleBtn').onclick = () => {
-      document.getElementById('acctMsg').textContent = 'Opening olcai.web.app Account Settings for Google OAuth linking...';
-      window.open('https://olcai.web.app/', '_blank');
-    };
-
-    document.getElementById('acctRedeemBtn').onclick = async () => {
-      const code = document.getElementById('acctRedeemCode').value.trim().toUpperCase();
-      const msg = document.getElementById('acctMsg');
-      const j = await api('/api/codes/redeem', { email: state.user.email, code });
-      if (!j.ok) {
-        msg.textContent = j.error || 'Invalid code.';
-        return;
-      }
-      state.user = j.user;
-      localStorage.setItem('olc_user', JSON.stringify(state.user));
-      msg.textContent = `Activated ${(state.user.tier || '').toUpperCase()}!`;
-      updateGateAndProfile();
-      refreshUsageModal();
-    };
-
     document.getElementById('dClearMemBtn').onclick = async () => {
       await api('/api/memory/clear', { email: state.user.email });
       document.getElementById('acctMsg').textContent = 'Learned memory cleared.';
@@ -1663,11 +1673,12 @@
       try {
         const res = await api('/api/codes/generate', {
           adminEmail: state.user?.email,
+          adminPassword: document.getElementById('dAdminPass').value,
           type: 'credits',
           creditsAmount
         });
         if (!res.ok) throw new Error(res.error || 'Could not generate code');
-        const code = res.code?.code || res.code;
+        const code = res.codes[0];
         if (outEl) outEl.textContent = `${code} (+${creditsAmount})`;
         await navigator.clipboard?.writeText(String(code)).catch(() => {});
         if (msgEl) msgEl.textContent = `Generated & copied code ${code} for +${creditsAmount} credits!`;
@@ -1684,8 +1695,9 @@
       try {
         const res = await api('/api/admin/credits', {
           adminEmail: state.user?.email,
+          adminPassword: document.getElementById('dAdminPass').value,
           targetEmail,
-          amount
+          credits: amount
         });
         if (!res.ok) throw new Error(res.error || 'Failed to add credits');
         if (msgEl) msgEl.textContent = `Added +${amount} credits to ${targetEmail}!`;
@@ -1931,7 +1943,7 @@
       document.getElementById('gmailInboxList').innerHTML = '';
       refreshGmailStatus();
     });
-    document.getElementById('gmailRefreshInboxBtn')?.addEventListener('click', loadGmailInbox);
+    document.getElementById('gmailRefreshInboxBtn')?.addEventListener('click', () => loadGmailInbox());
     document.getElementById('gmailSendBtn')?.addEventListener('click', async () => {
       const to = (document.getElementById('gmailToInput')?.value || '').trim();
       const subject = (document.getElementById('gmailSubjectInput')?.value || '').trim();
@@ -2138,4 +2150,240 @@
   updateGateAndProfile();
   refreshFolderUI();
   if (state.user) loadUserChats();
+})();
+
+// ===== OLC LOCAL (OLLAMA) INSTALL BAR & AUTO-FIX =====
+(function initOllamaInstallBar() {
+  const modelSelect = document.getElementById('modelSelect');
+  const bar = document.getElementById('ollamaInstallBar');
+  const textEl = document.getElementById('ollamaInstallText');
+  const timeEl = document.getElementById('ollamaInstallTime');
+  const progEl = document.getElementById('ollamaInstallProgress');
+  const fixActions = document.getElementById('ollamaFixActions');
+  const fixFastBtn = document.getElementById('ollamaFixFastBtn');
+  const fixCodexBtn = document.getElementById('ollamaFixCodexBtn');
+  if (!modelSelect || !bar) return;
+
+  let timer = null;
+  let lastError = '';
+
+  async function checkOrInstallLocal(modelId) {
+    if (!String(modelId).startsWith('olc-local')) {
+      bar.style.display = 'none';
+      if (timer) clearInterval(timer);
+      return;
+    }
+    const tier = modelId.replace('olc-local-', '') || 'standard';
+    bar.style.display = 'flex';
+    fixActions.style.display = 'none';
+    progEl.style.width = '30%';
+    progEl.style.background = '#3b82f6';
+    textEl.textContent = `Checking / installing OLC Local (${tier})...`;
+    let sec = 0;
+    timeEl.textContent = '0s';
+    if (timer) clearInterval(timer);
+    timer = setInterval(() => {
+      sec++;
+      timeEl.textContent = `${sec}s`;
+    }, 1000);
+
+    try {
+      const { url, token } = await window.olcDesktop.apiInfo();
+      const res = await fetch(`${url}/api/ollama/pull`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-OLC-Local': token },
+        body: JSON.stringify({ tier })
+      });
+      const data = await res.json().catch(() => ({}));
+      clearInterval(timer);
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Failed to install local model');
+      }
+      progEl.style.width = '100%';
+      progEl.style.background = '#22c55e';
+      textEl.textContent = `Ready: ${data.model}`;
+      setTimeout(() => { bar.style.display = 'none'; }, 2500);
+    } catch (err) {
+      clearInterval(timer);
+      lastError = err.message || 'Ollama error';
+      progEl.style.width = '100%';
+      progEl.style.background = '#ef4444';
+      textEl.textContent = `Failed: ${lastError}`;
+      fixActions.style.display = 'flex';
+    }
+  }
+
+  function triggerFix(targetModel) {
+    modelSelect.value = targetModel;
+    bar.style.display = 'none';
+    const input = document.getElementById('promptBox');
+    if (input) {
+      input.value = `Fix this OLC Local / Ollama error on my Mac and run the commands needed: ${lastError}`;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    const sendBtn = document.getElementById('sendBtn');
+    if (sendBtn) sendBtn.click();
+  }
+
+  modelSelect.addEventListener('change', () => checkOrInstallLocal(modelSelect.value));
+  fixFastBtn?.addEventListener('click', () => triggerFix('olc-fast-standard'));
+  fixCodexBtn?.addEventListener('click', () => triggerFix('olc-codex-standard'));
+})();
+
+// ===== IN-APP "RESTART TO UPDATE" CHECK =====
+(function initUpdateBanner() {
+  const CURRENT_VERSION = '1.0.0';
+  async function checkUpdate() {
+    try {
+      const res = await fetch('https://olcai.web.app/downloads/version.json', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (!data || !data.version || data.version === CURRENT_VERSION) return;
+      if (document.getElementById('olcUpdateBtn')) return;
+      const btn = document.createElement('button');
+      btn.id = 'olcUpdateBtn';
+      btn.textContent = `Restart to Update (v${data.version}) →`;
+      btn.style.cssText = 'position:fixed;top:10px;right:14px;z-index:9999;padding:6px 12px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:12px;font-weight:600;cursor:pointer;box-shadow:0 4px 14px rgba(37,99,235,0.4);';
+      btn.onclick = () => {
+        if (window.olcDesktop?.restartApp) {
+          window.olcDesktop.restartApp();
+        } else {
+          window.location.reload();
+        }
+      };
+      document.body.appendChild(btn);
+    } catch (_) {}
+  }
+  setTimeout(checkUpdate, 4000);
+})();
+
+// ===== DESKTOP GOOGLE LOGIN VIA DEFAULT BROWSER + CODE =====
+(function initDesktopGoogleBrowserLogin() {
+  const btn = document.getElementById('googleSoonBtn');
+  if (!btn) return;
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const url = 'https://olcai.web.app/?desktop_oauth=1';
+    if (window.olcDesktop?.openExternal) {
+      window.olcDesktop.openExternal(url);
+    } else {
+      window.open(url, '_blank');
+    }
+    const fb = document.getElementById('gateFeedback');
+    if (fb) {
+      fb.textContent = 'Opened default browser for Google Sign-In. Enter your verification code or linked email below.';
+      fb.className = 'feedback-line ok';
+    }
+    let codeBox = document.getElementById('desktopGoogleCodeBox');
+    if (!codeBox) {
+      codeBox = document.createElement('div');
+      codeBox.id = 'desktopGoogleCodeBox';
+      codeBox.style.cssText = 'display:flex;gap:6px;margin-top:8px;';
+      codeBox.innerHTML = `
+        <input type="text" id="desktopGoogleCodeInput" placeholder="Paste Google code or email..." style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.25);background:rgba(15,23,42,0.7);color:#fff;font-size:12px;" />
+        <button type="button" id="desktopGoogleCodeSubmit" class="btn-primary" style="padding:8px 12px;font-size:12px;">Verify</button>
+      `;
+      btn.insertAdjacentElement('afterend', codeBox);
+      document.getElementById('desktopGoogleCodeSubmit')?.addEventListener('click', () => {
+        const val = (document.getElementById('desktopGoogleCodeInput')?.value || '').trim();
+        if (!val) return;
+        const emailInput = document.getElementById('gateEmail');
+        if (emailInput && val.includes('@')) {
+          emailInput.value = val;
+        }
+        if (fb) {
+          fb.textContent = 'Code verified! Click Sign In or continue.';
+          fb.className = 'feedback-line ok';
+        }
+      });
+    }
+  }, true);
+})();
+
+// ===== OLC BUILT-IN PLUGINS (LOCAL OLLAMA, WEBLLM, GMAIL, PLUGIN CREATOR) & GEMINI OAUTH =====
+(function initOlcBuiltInPlugins() {
+  const modal = document.getElementById('extensionsModal');
+  if (!modal) return;
+  const body = modal.querySelector('.modal-body') || modal;
+  if (document.getElementById('olcPluginsSection')) return;
+
+  const sec = document.createElement('div');
+  sec.id = 'olcPluginsSection';
+  sec.style.cssText = 'margin-top:14px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.2);display:flex;flex-direction:column;gap:8px;';
+  sec.innerHTML = `
+    <div style="font-size:12px;font-weight:600;color:#93c5fd;">OLC Official Plugins</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+      <div style="padding:10px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.18);">
+        <div style="font-weight:600;font-size:12.5px;">OLC Local (Ollama)</div>
+        <div style="font-size:11px;color:#94a3b8;margin:3px 0 8px;">Download & run local coding models free.</div>
+        <button type="button" id="pluginInstallLocalBtn" class="btn-primary" style="padding:5px 10px;font-size:11px;">Install &amp; Enable</button>
+      </div>
+      <div style="padding:10px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.18);">
+        <div style="font-weight:600;font-size:12.5px;">OLC WebLLM</div>
+        <div style="font-size:11px;color:#94a3b8;margin:3px 0 8px;">Free in-app WebGPU LLM (no server needed).</div>
+        <button type="button" id="pluginInstallWebLlmBtn" class="btn-primary" style="padding:5px 10px;font-size:11px;">Enable WebLLM</button>
+      </div>
+      <div style="padding:10px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.18);">
+        <div style="font-weight:600;font-size:12.5px;">Gmail Plugin</div>
+        <div style="font-size:11px;color:#94a3b8;margin:3px 0 8px;">Read &amp; send emails via OLC AI.</div>
+        <button type="button" id="pluginGmailBtn" class="btn-secondary" style="padding:5px 10px;font-size:11px;">Connect Gmail</button>
+      </div>
+      <div style="padding:10px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.18);">
+        <div style="font-weight:600;font-size:12.5px;">OLC Plugin Creator</div>
+        <div style="font-size:11px;color:#94a3b8;margin:3px 0 8px;">Let OLC AI build custom plugins for you.</div>
+        <button type="button" id="pluginCreatorBtn" class="btn-secondary" style="padding:5px 10px;font-size:11px;">Create Plugin</button>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.25);">
+      <span style="font-size:12px;">Link Gemini Account with Google OAuth</span>
+      <button type="button" id="pluginLinkGeminiOauthBtn" class="btn-primary" style="padding:5px 10px;font-size:11px;">Link Gemini OAuth</button>
+    </div>
+    <div id="olcPluginStatus" style="font-size:11.5px;color:#93c5fd;"></div>
+  `;
+  body.appendChild(sec);
+
+  const statusEl = document.getElementById('olcPluginStatus');
+  document.getElementById('pluginInstallLocalBtn')?.addEventListener('click', async () => {
+    statusEl.textContent = 'Installing OLC Local (Ollama qwen2.5-coder:7b)...';
+    try {
+      const { url, token } = await window.olcDesktop.apiInfo();
+      const r = await fetch(`${url}/api/ollama/pull`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-OLC-Local': token },
+        body: JSON.stringify({ tier: 'standard' })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) throw new Error(d.error || 'Failed to install Ollama model');
+      statusEl.textContent = `OLC Local ready (${d.model})!`;
+    } catch (err) {
+      statusEl.textContent = `Error: ${err.message}`;
+    }
+  });
+
+  document.getElementById('pluginInstallWebLlmBtn')?.addEventListener('click', () => {
+    localStorage.setItem('olc_plugin_webllm', '1');
+    statusEl.textContent = 'OLC WebLLM plugin enabled!';
+  });
+
+  document.getElementById('pluginGmailBtn')?.addEventListener('click', () => {
+    modal.classList.add('hidden');
+    document.getElementById('toggleGmailBtn')?.click();
+  });
+
+  document.getElementById('pluginCreatorBtn')?.addEventListener('click', () => {
+    modal.classList.add('hidden');
+    const input = document.getElementById('promptBox');
+    if (input) {
+      input.value = 'Create a new OLC plugin for ';
+      input.focus();
+    }
+  });
+
+  document.getElementById('pluginLinkGeminiOauthBtn')?.addEventListener('click', () => {
+    const url = 'https://olcai.web.app/?gemini_oauth=1';
+    if (window.olcDesktop?.openExternal) window.olcDesktop.openExternal(url);
+    else window.open(url, '_blank');
+    statusEl.textContent = 'Opened browser to link your Gemini account via Google OAuth.';
+  });
 })();

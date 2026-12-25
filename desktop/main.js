@@ -6,7 +6,13 @@ const osControl = require('./os-control');
 // Boot embedded local API & bridge server (works in both dev and packaged .dmg/.exe/.AppImage)
 const packagedServer = path.join(process.resourcesPath || '', 'server', 'index.js');
 const devServer = path.join(__dirname, '..', 'server', 'index.js');
-require(fs.existsSync(packagedServer) ? packagedServer : devServer);
+// The token proves a request comes from this app, so web pages and other machines cannot drive the computer.
+const localToken = require('crypto').randomBytes(32).toString('hex');
+process.env.OLC_LOCAL_TOKEN = localToken;
+process.env.HOST = '127.0.0.1';
+const { ready: serverReady } = require(fs.existsSync(packagedServer) ? packagedServer : devServer);
+const apiInfo = serverReady.then((port) => ({ url: `http://127.0.0.1:${port}`, token: localToken }));
+apiInfo.catch((err) => console.error('OLC server did not start:', err.message));
 
 let mainWindow = null;
 let overlayWindow = null;
@@ -67,8 +73,10 @@ async function captureDesktopCleanly(hideMain = false) {
 
 function createMainWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) {
+    if (process.platform === 'darwin') app.focus({ steal: true });
     mainWindow.show();
     mainWindow.focus();
+    mainWindow.moveTop();
     return;
   }
 
@@ -77,8 +85,9 @@ function createMainWindow() {
     height: 820,
     minWidth: 920,
     minHeight: 620,
+    show: false,
     title: 'OLC Desktop',
-    backgroundColor: '#131417',
+    backgroundColor: '#181a1c',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 14, y: 14 },
     webPreferences: {
@@ -89,6 +98,12 @@ function createMainWindow() {
   });
 
   mainWindow.loadFile(path.join(__dirname, 'app.html'));
+  mainWindow.once('ready-to-show', () => {
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.moveTop();
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -163,7 +178,8 @@ function registerShortcuts() {
 }
 
 function createTray() {
-  const icon = nativeImage.createEmpty();
+  // macOS shows the "OLC" title; other systems need a picture.
+  const icon = process.platform === 'darwin' ? nativeImage.createEmpty() : nativeImage.createFromPath(path.join(__dirname, 'tray.png'));
   tray = new Tray(icon);
   tray.setTitle('OLC');
   tray.setToolTip(`OLC Desktop (${activeShortcut})`);
@@ -364,9 +380,10 @@ ipcMain.handle('olc:gemini-detect-account', async () => {
 
 ipcMain.handle('olc:run-prompt', async (_e, payload) => {
   try {
-    const resp = await fetch('http://127.0.0.1:47820/api/chat', {
+    const { url, token } = await apiInfo;
+    const resp = await fetch(`${url}/api/chat`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-OLC-Local': token },
       body: JSON.stringify(payload)
     });
     const raw = await resp.text();
@@ -379,6 +396,8 @@ ipcMain.handle('olc:run-prompt', async (_e, payload) => {
     return { ok: false, error: err?.message || 'Local server unavailable' };
   }
 });
+
+ipcMain.handle('olc:api-info', () => apiInfo);
 
 ipcMain.on('olc:hide-overlay', () => {
   if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.hide();

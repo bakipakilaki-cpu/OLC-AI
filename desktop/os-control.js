@@ -330,6 +330,22 @@ function makeDiffSummary(oldText, newText) {
   return `+${added} / -${removed} lines`;
 }
 
+// One changed block with a line of context on each side, for the chat view.
+function makeDiffLines(oldText, newText) {
+  const a = String(oldText || '').split('\n');
+  const b = String(newText || '').split('\n');
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const lines = [];
+  if (start > 0) lines.push([start, ' ', a[start - 1]]);
+  for (let i = start; i < a.length - end; i++) lines.push([i + 1, '-', a[i]]);
+  for (let i = start; i < b.length - end; i++) lines.push([i + 1, '+', b[i]]);
+  if (end > 0) lines.push([b.length - end + 1, ' ', b[b.length - end]]);
+  return lines.slice(0, 60).map(([n, sign, text]) => [n, sign, text.slice(0, 300)]);
+}
+
 function writeFolderFile(cwd, filePath, content, base64) {
   const full = resolveSafePath(cwd, filePath);
   const existed = fs.existsSync(full);
@@ -353,7 +369,8 @@ function writeFolderFile(cwd, filePath, content, base64) {
     path: filePath,
     backupId,
     canUndo: true,
-    diffSummary: existed ? makeDiffSummary(prevContent, nextStr) : `Created (${nextStr.split('\n').length} lines)`
+    diffSummary: existed ? makeDiffSummary(prevContent, nextStr) : `Created (${nextStr.split('\n').length} lines)`,
+    diff: existed ? makeDiffLines(prevContent, nextStr) : null
   };
 }
 
@@ -369,9 +386,9 @@ function editFolderFile(cwd, filePath, target, replacement) {
     const oldest = fileBackups.keys().next().value;
     fileBackups.delete(oldest);
   }
-  const updated = src.replace(target, String(replacement ?? ''));
+  const updated = src.replace(target, () => String(replacement ?? ''));
   fs.writeFileSync(full, updated, 'utf8');
-  return { ok: true, action: 'edit_file', path: filePath, backupId, canUndo: true, diffSummary: makeDiffSummary(src, updated) };
+  return { ok: true, action: 'edit_file', path: filePath, backupId, canUndo: true, diffSummary: makeDiffSummary(src, updated), diff: makeDiffLines(src, updated) };
 }
 
 function undoFileAction(backupId) {

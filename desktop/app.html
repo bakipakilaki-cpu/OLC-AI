@@ -5,23 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OLC Desktop</title>
   <link rel="stylesheet" href="./app.css" />
+  <link rel="stylesheet" href="./design.css" />
 </head>
 <body>
   <!-- LOGIN-FIRST GATE -->
-  <div class="auth-gate" id="desktopAuthGate">
+  <div class="auth-gate has-art" id="desktopAuthGate">
+    <div class="auth-art">
+      <img src="./lens.svg" alt="" width="560" height="420" />
+      <div>
+        <h2>OLC sees your screen and does the clicking</h2>
+        <p>Press the overlay shortcut anywhere, say what you need, and OLC finds the button for you.</p>
+      </div>
+    </div>
     <div class="auth-card">
       <div class="auth-head-row">
         <img src="./icon.svg" alt="OLC" width="44" height="44" />
         <div>
           <div style="font-weight:700;font-size:17px;">OLC Desktop</div>
-          <div style="font-size:11.5px;color:var(--muted);">Sign in to sync chats &amp; unlock desktop AI</div>
+          <div style="font-size:11.5px;color:var(--muted);">Sign in to sync your chats</div>
         </div>
       </div>
       <div class="auth-tabs">
-        <button type="button" class="auth-tab active" id="dTabSignIn">Sign In</button>
-        <button type="button" class="auth-tab" id="dTabRegister">Create Account</button>
+        <button type="button" class="auth-tab active" id="dTabSignIn">Sign in</button>
+        <button type="button" class="auth-tab" id="dTabRegister">Create account</button>
       </div>
-      <button class="google-soon-btn" id="dGoogleSoonBtn">Continue with Google (Web / Soon)</button>
+      <button class="google-soon-btn" id="dGoogleSoonBtn">Continue with Google</button>
       <div class="auth-sep"><span>or with email</span></div>
       <label id="dGateNameWrap" class="hidden">Full Name
         <input type="text" id="dGateName" placeholder="Your name" />
@@ -38,11 +46,11 @@
       <label id="dGateConfirmWrap" class="hidden">Confirm Password
         <input type="password" id="dGateConfirmPass" placeholder="Re-enter password" />
       </label>
-      <button class="btn-solid" style="width:100%;" id="dGateSubmitBtn">Sign In</button>
+      <button class="btn-solid" style="width:100%;" id="dGateSubmitBtn">Sign in</button>
       <div class="auth-sep"><span>or 12-digit code from olcai.web.app</span></div>
       <div style="display:flex;gap:8px;width:100%;">
         <input type="text" id="dQuickCodeInput" maxlength="14" placeholder="1234-5678-9012" style="flex:1;letter-spacing:1px;" />
-        <button type="button" class="btn-solid" id="dQuickCodeBtn" style="white-space:nowrap;">Use Code</button>
+        <button type="button" class="btn-solid" id="dQuickCodeBtn" style="white-space:nowrap;">Use code</button>
       </div>
       <div class="modal-status" id="dGateStatus"></div>
     </div>
@@ -52,7 +60,7 @@
   <div class="chatgpt-shell hidden" id="desktopShell">
     <aside class="sidebar">
       <div class="sidebar-drag-bar">
-        <img src="./icon.svg" alt="OLC" width="18" height="18" style="border-radius:5px;" />
+        <img src="./icon.svg" alt="OLC" width="24" height="24" />
         <span class="sidebar-brand">OLC Desktop</span>
       </div>
 
@@ -70,19 +78,19 @@
       </button>
 
       <div class="sidebar-block" id="folderBlock">
-        <div class="block-title">CODING FOLDERS</div>
+        <div class="block-title">Coding folders</div>
         <div class="folder-pick-row">
           <button class="folder-pick-btn" id="selectFolderBtn">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
               <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path>
             </svg>
-            <span id="folderLabel">+ Add Project</span>
+            <span id="folderLabel">Add a folder</span>
           </button>
         </div>
       </div>
 
       <div class="sidebar-block recents-block">
-        <div class="block-title" id="chatsSectionTitle">CHATS</div>
+        <div class="block-title" id="chatsSectionTitle">Chats</div>
         <input type="search" id="desktopChatSearch" placeholder="Search chats..." style="width:100%;margin:4px 0 8px;padding:6px 9px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-size:12px;" />
         <div class="recents-list" id="chatHistoryList"></div>
       </div>
@@ -90,7 +98,7 @@
       <div class="sidebar-bottom">
         <button class="remote-toggle-btn" id="dRemoteToggleBtn" title="Allow your phone or another PC on olcai.web.app to code in your folder &amp; control this laptop">
           <span class="remote-dot offline" id="dRemoteDot"></span>
-          <span id="dRemoteLabel">Remote Access: OFF</span>
+          <span id="dRemoteLabel">Remote access: off</span>
         </button>
         <div class="shortcut-row">
           <span>Overlay</span>
@@ -112,27 +120,35 @@
     <main class="chat-canvas">
       <header class="top-bar">
         <div class="top-left">
-          <label class="see-toggle">
-            <input type="checkbox" id="autoSeeCheck" />
-            <span>Auto-See Screen</span>
-          </label>
+          <h1 class="chat-heading" id="desktopChatHeading">New chat</h1>
         </div>
         <div class="top-right">
           <button class="top-pill hidden" id="stopAgentBtn" style="border-color:#ef4444;color:#fca5a5;">Stop Agent (Esc)</button>
           <span class="top-folder-pill hidden" id="topFolderPill"></span>
           <button class="top-pill hidden" id="toggleFilesBtn">Files</button>
-          <select id="desktopThemeSelect" class="chatgpt-model-select composer-model-select" title="Theme" style="height:28px;">
-            <option value="dark">Dark</option>
-            <option value="amoled">AMOLED</option>
-            <option value="midnight">Midnight</option>
-            <option value="light">Light</option>
-          </select>
-          <button class="top-pill" id="toggleGmailBtn" title="Link Gmail to read &amp; send emails with AI">Gmail</button>
-          <button class="top-pill" id="toggleExtensionsBtn" title="Manage Antigravity &amp; VS Code extensions">Extensions</button>
           <button class="top-pill" id="toggleTerminalBtn" title="Toggle built-in terminal">Terminal</button>
-          <button class="top-pill" id="desktopExportMdBtn" title="Download chat as olc.md">olc.md</button>
           <button class="top-pill" id="desktopShareChatBtn" title="Share chat link (no login required to view)">Share</button>
-          <button class="top-pill" id="captureNowBtn">Capture Screen</button>
+          <details class="olc-menu">
+            <summary class="top-pill">More</summary>
+            <div class="olc-menu-list">
+              <button class="top-pill" id="captureNowBtn">Capture screen now</button>
+              <label class="see-toggle">
+                <input type="checkbox" id="autoSeeCheck" />
+                <span>See my screen with every message</span>
+              </label>
+              <button class="top-pill" id="toggleGmailBtn" title="Link Gmail to read &amp; send emails with AI">Gmail</button>
+              <button class="top-pill" id="toggleExtensionsBtn" title="Manage Antigravity &amp; VS Code extensions">Extensions</button>
+              <button class="top-pill" id="desktopExportMdBtn" title="Download chat as olc.md">Save chat as olc.md</button>
+              <label class="olc-menu-row">Theme
+                <select id="desktopThemeSelect" class="chatgpt-model-select">
+                  <option value="dark">Dark</option>
+                  <option value="amoled">AMOLED</option>
+                  <option value="midnight">Midnight</option>
+                  <option value="light">Light</option>
+                </select>
+              </label>
+            </div>
+          </details>
         </div>
       </header>
 
@@ -170,15 +186,20 @@
               </div>
               <div class="upload-chips hidden" id="desktopUploadChips"></div>
               <div class="queued-bar hidden" id="desktopQueueBar"></div>
-              <textarea id="promptBox" rows="1" placeholder="Ask anything"></textarea>
+              <textarea id="promptBox" rows="1" placeholder="Ask OLC anything" aria-label="Message"></textarea>
               <div class="composer-actions">
                 <div class="left-tools">
                   <input type="file" id="desktopFileInput" multiple class="hidden" accept="image/*,.txt,.md,.js,.ts,.tsx,.jsx,.py,.json,.html,.css,.sql,.sh,.yaml,.yml" />
                   <button class="circle-tool" id="composerUploadBtn" title="Upload files or images">+</button>
-                  <button class="text-tool" id="composerCaptureBtn">Screen</button>
-                  <button class="text-tool" id="composerFolderBtn">Folder</button>
-                  <button class="text-tool" id="composerPhotoBtn" title="Generate a photo with AI">Photo</button>
-                  <button class="text-tool" id="desktopWebSearchBtn" title="Toggle live web search">Web</button>
+                  <button class="text-tool" id="composerCaptureBtn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Capture screen</button>
+                  <details class="olc-menu opens-up">
+                    <summary class="text-tool">Tools</summary>
+                    <div class="olc-menu-list">
+                      <button class="text-tool" id="desktopWebSearchBtn">Search the web</button>
+                      <button class="text-tool" id="composerPhotoBtn">Generate a photo</button>
+                      <button class="text-tool" id="composerFolderBtn">Open a folder</button>
+                    </div>
+                  </details>
                 </div>
                 <div class="right-tools">
                   <select id="modelSelect" class="chatgpt-model-select composer-model-select" title="Select model">
@@ -192,7 +213,24 @@
                     <option value="olc-ultra-high">OLC Ultra · High</option>
                     <option value="olc-codex-standard">OLC Codex · Standard</option>
                     <option value="olc-codex-high">OLC Codex · High</option>
+                    <option value="olc-local-low">OLC Local · Low</option>
+                    <option value="olc-local-fast">OLC Local · Fast</option>
+                    <option value="olc-local-standard">OLC Local · Standard</option>
+                    <option value="olc-local-high">OLC Local · High</option>
                   </select>
+                  <div id="ollamaInstallBar" style="display:none;margin-top:6px;padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(59,130,246,0.35);font-size:12px;color:#e2e8f0;gap:8px;flex-direction:column;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                      <span id="ollamaInstallText">Checking local model...</span>
+                      <span id="ollamaInstallTime" style="color:#93c5fd;font-variant-numeric:tabular-nums;">0s</span>
+                    </div>
+                    <div style="height:4px;background:rgba(255,255,255,0.1);border-radius:999px;overflow:hidden;">
+                      <div id="ollamaInstallProgress" style="height:100%;width:35%;background:#3b82f6;transition:width 0.3s ease;"></div>
+                    </div>
+                    <div id="ollamaFixActions" style="display:none;gap:6px;margin-top:2px;">
+                      <button type="button" id="ollamaFixFastBtn" style="padding:4px 8px;border-radius:6px;border:1px solid rgba(59,130,246,0.4);background:rgba(59,130,246,0.18);color:#93c5fd;cursor:pointer;font-size:11px;">Fix with OLC Fast</button>
+                      <button type="button" id="ollamaFixCodexBtn" style="padding:4px 8px;border-radius:6px;border:1px solid rgba(139,92,246,0.4);background:rgba(139,92,246,0.18);color:#c4b5fd;cursor:pointer;font-size:11px;">Fix with OLC Codex</button>
+                    </div>
+                  </div>
                   <button class="circle-tool" id="desktopVoiceBtn" title="Voice Mode (5 Voices)">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                       <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
@@ -212,7 +250,7 @@
 
         <aside class="files-sidebar hidden" id="filesDrawer">
           <div class="files-head">
-            <span>Folder Files</span>
+            <span id="filesHeading">Files</span>
             <div style="display:flex;gap:4px;">
               <button id="newFileInFolderBtn" title="Create new file (e.g. olc.md)">+</button>
               <button id="refreshFilesBtn">↻</button>
@@ -262,7 +300,7 @@
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <span style="font-size:12px;color:var(--muted);">OLC API Keys (<span id="dKeysLimitNote">0/5</span>)</span>
             <div style="display:flex;gap:8px;align-items:center;">
-              <a href="http://127.0.0.1:47820/olc-api-rules.txt" download="olc-api-rules.txt" style="font-size:11px;color:#93c5fd;text-decoration:underline;">Download API Rules (.txt)</a>
+              <a href="https://popovici-hp-notebook.tail4bd92c.ts.net/olc-api-rules.txt" download="olc-api-rules.txt" style="font-size:11px;color:#93c5fd;text-decoration:underline;">Download API Rules (.txt)</a>
               <span style="font-size:11px;color:var(--muted);"><code>POST /v1/chat/completions</code></span>
             </div>
           </div>
@@ -274,6 +312,10 @@
               <option value="olc-smart-high">OLC Smart · High</option>
               <option value="olc-codex-standard">OLC Codex · Standard</option>
               <option value="olc-codex-high">OLC Codex · High</option>
+              <option value="olc-local-low">OLC Local · Low</option>
+              <option value="olc-local-fast">OLC Local · Fast</option>
+              <option value="olc-local-standard">OLC Local · Standard</option>
+              <option value="olc-local-high">OLC Local · High</option>
               <option value="olc-fast-standard">OLC Fast</option>
             </select>
             <button class="btn-solid" id="dCreateKeyBtn" style="padding:6px 12px;font-size:12px;">Create Key</button>
@@ -283,6 +325,7 @@
 
         <div id="dAdminPanel" class="hidden" style="display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,0.02);">
           <div style="font-size:12px;font-weight:600;color:#fde68a;">Admin Console (Unlimited Credits &amp; Keys)</div>
+          <input type="password" id="dAdminPass" placeholder="Admin password" aria-label="Admin password" style="padding:6px 10px;font-size:13px;" />
           <div style="display:flex;gap:6px;">
             <input type="number" id="dAdminCreditsAmt" value="1000" min="1" placeholder="Credits" style="width:110px;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:6px 8px;color:var(--text);font-size:12px;" />
             <button class="btn-solid" id="dAdminGenCodeBtn" style="padding:6px 10px;font-size:12px;">Generate Credit Code</button>
@@ -301,6 +344,14 @@
           <ul class="memory-preview-list" id="dMemoryList">
             <li class="muted-mem">No saved memory notes yet.</li>
           </ul>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div style="font-size:12px;color:var(--muted);">Change password</div>
+          <div style="display:flex;gap:6px;">
+            <input type="password" id="dCurrPass" placeholder="Current password" aria-label="Current password" style="flex:1;min-width:0;padding:7px 10px;font-size:13px;" />
+            <input type="password" id="dNewPass" placeholder="New password" aria-label="New password" style="flex:1;min-width:0;padding:7px 10px;font-size:13px;" />
+            <button class="btn-soft" id="dChangePassBtn" style="padding:7px 12px;font-size:12px;">Change</button>
+          </div>
         </div>
         <div style="display:flex;gap:8px;">
           <button class="btn-soft" id="dClearMemBtn" style="flex:1;">Reset Learned Memory</button>

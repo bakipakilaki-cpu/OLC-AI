@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('olcDesktop', {
   platform: process.platform,
   shortcut: process.platform === 'darwin' ? 'Cmd + Shift + S' : 'Win + Shift + S',
+  apiInfo: () => ipcRenderer.invoke('olc:api-info'),
   captureScreen: (opts) => ipcRenderer.invoke('olc:capture-screen', opts),
   selectFolder: () => ipcRenderer.invoke('olc:select-folder'),
   listFiles: (cwd, subDir) => ipcRenderer.invoke('olc:list-files', { cwd, subDir }),

@@ -7,7 +7,7 @@ OLC AI into a website, backend, or application.
 1. BASE URL & ENDPOINTS
 --------------------------------------------------------------------
 Local Desktop / Bridge Server:
-  http://127.0.0.1:47820
+  https://popovici-hp-notebook.tail4bd92c.ts.net
 
 Primary OpenAI-Compatible Chat Endpoint:
   POST /v1/chat/completions
@@ -112,7 +112,7 @@ Error Codes:
 7. CODE EXAMPLES
 --------------------------------------------------------------------
 [cURL]
-curl -X POST http://127.0.0.1:47820/v1/chat/completions \
+curl -X POST https://popovici-hp-notebook.tail4bd92c.ts.net/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer olc_live_YOUR_KEY_HERE" \
   -d '{
@@ -121,7 +121,7 @@ curl -X POST http://127.0.0.1:47820/v1/chat/completions \
   }'
 
 [JavaScript / Website Fetch]
-const res = await fetch('http://127.0.0.1:47820/v1/chat/completions', {
+const res = await fetch('https://popovici-hp-notebook.tail4bd92c.ts.net/v1/chat/completions', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
@@ -138,7 +138,7 @@ console.log(data.choices[0].message.content);
 [Python]
 import requests
 r = requests.post(
-    'http://127.0.0.1:47820/v1/chat/completions',
+    'https://popovici-hp-notebook.tail4bd92c.ts.net/v1/chat/completions',
     headers={'Authorization': 'Bearer olc_live_YOUR_KEY_HERE'},
     json={
         'model': 'olc-smart-standard',

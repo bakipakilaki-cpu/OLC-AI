@@ -3,9 +3,7 @@
 Screen-seeing AI assistant with global shortcut mini-overlay, OS mouse/command automation, coding studio, and chat — built for **Web, macOS, Windows, Linux, and Android**.
 
 ## Models
-- **OLC Fast 1.0.0** — Powered by Groq (`GROQ_API_KEY` in `.env`)
-- **OLC Smart · Standard** — Gemini 2.5 Flash (with automatic Gemini Flash fallback)
-- **OLC Smart · High** — Gemini 3 configured with `thinkingLevel: "LOW"` for low-token fast reasoning
+Every OLC tier tries its own provider first and then falls back to the others, so one provider being down does not stop the app. The current list and status of each provider is in `CLAUDE.md`. Keys go in `.env` (see `.env.example`).
 
 ## Global Shortcuts
 - **macOS**: `Cmd + Shift + S`
@@ -26,6 +24,12 @@ Screen-seeing AI assistant with global shortcut mini-overlay, OS mouse/command a
    - Windows: `cd desktop && npm run build:win`
    - Linux: `cd desktop && npm run build:linux`
    - Android: `android/capacitor.config.json` + installable PWA (`web/manifest.webmanifest`)
+
+## Server on the laptop
+```bash
+bash server/setup-laptop.sh
+```
+It checks `.env`, runs the server as a user service on port 47820 and opens it through Tailscale Funnel.
 
 ## Subscriptions & Admin (`bytestore.web.app`)
 - Paid plans are activated using **11-character alphanumeric codes** purchased on `https://bytestore.web.app`.

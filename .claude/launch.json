@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "web-preview", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "47899", "--bind", "127.0.0.1", "--directory", "web"], "port": 47899 },
+    { "name": "desktop-preview", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "47898", "--bind", "127.0.0.1", "--directory", "desktop"], "port": 47898 }
+  ]
+}
