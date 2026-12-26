@@ -34,15 +34,15 @@ There are no automated tests. Before calling something done: `node --check` each
 - **Desktop**: always its own embedded server. If that machine has no provider keys, the embedded server forwards the model call to the laptop (`/api/relay`).
 - **`/v1/chat/completions`**: public API on the laptop, needs an `olc_live_…` key.
 
-## Models (checked 25 December 2026)
+## Models (checked 26 December 2026)
 
 `runModelWithFallback` in `server/index.js` tries the tier's provider, then Gemini, Groq, OpenRouter, SambaNova, Cloudflare.
 
 | Provider | Status | Models in use |
 |---|---|---|
 | Groq | works, fastest | `openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b` |
-| Gemini | works; `gemini-3.8-flash` is often busy | `gemini-3.5-flash-lite`, `gemini-3.8-flash` |
-| NVIDIA | works | `nvidia/nemotron-3.5-lightning-30b-a3b` |
+| Gemini | works; `gemini-3.8-flash` is usually busy | `gemini-3.5-flash-lite`, `gemini-3.8-flash` |
+| NVIDIA | works, 3 to 15 seconds | `qwen/qwen4-35b-a3b`, `nvidia/nemotron-3.5-super-vl-120b-a12b` |
 | Cloudflare | works, 10,000 free Neurons a day | `@cf/openai/gpt-oss-20b`, `@cf/openai/gpt-oss-120b` |
 | OpenRouter | works, slow queue | `openrouter/free` |
 | Mistral | 402, needs a subscription | Codex High falls back to Groq |

@@ -850,8 +850,9 @@ async function callMistral({ messages, mode, screenSize, cwd, source, memoryNote
 
   if (process.env.GROQ_API_KEY) {
     try {
+      // Code mode picks the largest Groq model, so High is never weaker than Standard.
       const fb = await callGroq({
-        messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, geminiKey
+        messages, mode: 'code', screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, geminiKey
       });
       return { rawText: fb.rawText, modelDisplay: 'OLC Codex · High' };
     } catch (_) {}
@@ -1009,8 +1010,8 @@ async function callNvidia({ tier = 'standard', messages, mode, screenSize, cwd, 
 
   const isHigh = tier === 'high';
   const candidates = isHigh
-    ? ['nvidia/nemotron-3.5-lightning-30b-a3b']
-    : ['nvidia/nemotron-3.5-lightning-30b-a3b'];
+    ? ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'qwen/qwen4-35b-a3b']
+    : ['qwen/qwen4-35b-a3b', 'nvidia/nemotron-3.5-super-vl-120b-a12b'];
   const display = isHigh ? 'OLC Ultra · High' : 'OLC Ultra · Standard';
 
   let lastError = 'Ultra engine unavailable';
@@ -1027,9 +1028,10 @@ async function callNvidia({ tier = 'standard', messages, mode, screenSize, cwd, 
           model,
           messages: [{ role: 'system', content: sys }, ...mappedMsgs],
           temperature: mode === 'code' ? 0.2 : 0.6,
-          max_tokens: 2048
+          max_tokens: 4096
         }),
-        signal: AbortSignal.timeout(7000)
+        // These models usually need 5 to 15 seconds.
+        signal: AbortSignal.timeout(16000)
       });
     } catch (err) {
       lastError = err.message || 'Request timeout';
