@@ -1,6 +1,6 @@
 {
   "name": "olc-desktop",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "OLC Desktop — Screen-seeing AI assistant with global shortcut overlay, mouse control, command execution, coding, and chat",
   "main": "main.js",
   "scripts": {

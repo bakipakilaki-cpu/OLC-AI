@@ -2000,9 +2000,9 @@
       return;
     }
     const ghFiles = {
-      mac: 'OLC.Desktop-1.1.0-arm64.dmg',
-      win: 'OLC.Desktop.Setup.1.1.0.exe',
-      linux: 'OLC.Desktop-1.1.0.AppImage',
+      mac: 'OLC.Desktop-1.1.1-arm64.dmg',
+      win: 'OLC.Desktop.Setup.1.1.1.exe',
+      linux: 'OLC.Desktop-1.1.1.AppImage',
       android: 'OLC-Phone-1.0.1.apk'
     };
     const targetFile = ghFiles[platform];
@@ -2989,7 +2989,7 @@
     });
     updateGateAndShell();
     checkDatabaseAndBridge();
-    olcAuth.onChange((uid) => {
+    olcAuth.onChange?.((uid) => {
       if (!state.uid || uid === state.uid) return;
       clearSession();
       if (uid) location.reload();

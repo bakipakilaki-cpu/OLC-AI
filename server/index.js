@@ -692,7 +692,7 @@ async function callGroq({ messages, mode, screenSize, cwd, source, memoryNotes, 
 }
 // Cloudflare Workers AI. Free plan: 10,000 Neurons a day for the whole account, reset at 00:00 UTC.
 // Only models that do not need a paid billing method belong in candidateModels.
-async function callCloudflare({ messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, geminiKey }) {
+async function callCloudflare({ messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language, imageAttachments, geminiKey, tier = mode === 'code' ? 'high' : 'standard' }) {
   const token = process.env.CLOUDFLARE_API_TOKEN;
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   if (!token || !accountId) throw new Error('Cloudflare token or account ID is missing in .env');
@@ -712,7 +712,7 @@ async function callCloudflare({ messages, mode, screenSize, cwd, source, memoryN
     if (visualContext) last.content += `\n\n[Visual Context]\n${visualContext}`;
   }
 
-  const candidateModels = mode === 'code'
+  const candidateModels = tier === 'high'
     ? ['@cf/openai/gpt-oss-120b', '@cf/openai/gpt-oss-20b', '@cf/google/gemma-4-26b-a4b-it']
     : ['@cf/openai/gpt-oss-20b', '@cf/google/gemma-4-26b-a4b-it', '@cf/openai/gpt-oss-120b'];
 
@@ -738,7 +738,7 @@ async function callCloudflare({ messages, mode, screenSize, cwd, source, memoryN
     const data = await resp.json().catch(() => ({}));
     const txt = data?.choices?.[0]?.message?.content;
     if (resp.ok && txt) {
-      return { rawText: txt, modelDisplay: mode === 'code' ? 'OLC Flex · High' : 'OLC Flex · Standard' };
+      return { rawText: txt, modelDisplay: tier === 'high' ? 'OLC Flex · High' : 'OLC Flex · Standard' };
     }
     lastError = data?.errors?.[0]?.message || data?.error?.message || `HTTP ${resp.status}`;
   }
@@ -1175,6 +1175,9 @@ async function runModelWithFallback(modelId, opts) {
         geminiKey: opts.customKeys?.gemini
       });
     }
+    if (modelId === 'olc-flex-standard' || modelId === 'olc-flex-high') {
+      return callCloudflare({ ...opts, tier: modelId === 'olc-flex-high' ? 'high' : 'standard', geminiKey: opts.customKeys?.gemini });
+    }
     if (modelId === 'olc-ultra-standard' || modelId === 'olc-ultra-high') {
       return callNvidia({
         ...opts,
@@ -1312,6 +1315,8 @@ const server = http.createServer(async (req, res) => {
           { id: 'olc-fast', name: 'OLC Fast 1.0.0' },
           { id: 'olc-smart-standard', name: 'OLC Smart · Standard' },
           { id: 'olc-smart-high', name: 'OLC Smart · High' },
+          { id: 'olc-flex-standard', name: 'OLC Flex · Standard' },
+          { id: 'olc-flex-high', name: 'OLC Flex · High' },
           { id: 'olc-codex-standard', name: 'OLC Codex · Standard' },
           { id: 'olc-codex-high', name: 'OLC Codex · High' }
         ]

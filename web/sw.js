@@ -1,4 +1,4 @@
-const CACHE_NAME = 'olc-ai-v14';
+const CACHE_NAME = 'olc-ai-v16';
 const ASSETS = ['/', '/index.html', '/styles.css', '/enhancements.css', '/design.css', '/lens.svg', '/voice.js', '/auth.js', '/app.js', '/enhancements.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

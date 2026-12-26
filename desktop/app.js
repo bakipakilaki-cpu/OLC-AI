@@ -2278,7 +2278,7 @@
 
 // ===== IN-APP "RESTART TO UPDATE" CHECK =====
 (function initUpdateBanner() {
-  const CURRENT_VERSION = '1.1.0';
+  const CURRENT_VERSION = '1.1.1';
   async function checkUpdate() {
     try {
       const res = await fetch('https://olcai.web.app/downloads/version.json', { cache: 'no-store' });
