@@ -1,0 +1,73 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "olc_ai": {
+      ".read": "auth != null && auth.token.admin === true",
+      ".write": "auth != null && auth.token.admin === true",
+      "health": { ".read": true },
+      "config": { ".read": true },
+      "users": {
+        "$k": {
+          ".read": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k",
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k && (!newData.exists() || (!data.exists() && newData.child('email').val() === auth.token.email.toLowerCase() && newData.child('role').val() === 'user' && newData.child('tier').val() === 'free' && newData.child('unlimited').val() !== true && newData.child('isLifetime').val() !== true && !newData.child('expiresAt').exists() && newData.child('credits').val() === 100))"
+        }
+      },
+      "chats": {
+        "$k": {
+          ".read": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k",
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k"
+        }
+      },
+      "memory": {
+        "$k": {
+          ".read": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k",
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k"
+        }
+      },
+      "remote": {
+        "$k": {
+          ".read": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k",
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k"
+        }
+      },
+      "usage": {
+        "$k": {
+          ".read": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k",
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k && !newData.exists()",
+          "$day": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $k && ((!data.exists() && newData.child('messages').val() === 1) || (data.exists() && newData.child('messages').val() === data.child('messages').val() + 1))"
+          }
+        }
+      },
+      "api_keys": {
+        ".indexOn": ["ownerEmail"],
+        ".read": "auth != null && auth.token.email_verified === true && query.orderByChild === 'ownerEmail' && query.equalTo === auth.token.email.toLowerCase()",
+        "$id": {
+          ".write": "auth != null && auth.token.email_verified === true && !newData.exists() && data.child('ownerEmail').val() === auth.token.email.toLowerCase()"
+        }
+      },
+      "sites": {
+        ".indexOn": ["owner"],
+        ".read": "auth != null && query.orderByChild === 'owner' && query.equalTo === auth.uid",
+        "$slug": {
+          ".read": true,
+          ".write": "auth != null && auth.token.email_verified === true && (!data.exists() || data.child('owner').val() === auth.uid) && (!newData.exists() || (newData.child('owner').val() === auth.uid && newData.child('slug').val() === $slug))"
+        }
+      },
+      "shared_chats": {
+        ".indexOn": ["owner"],
+        ".read": "auth != null && query.orderByChild === 'owner' && query.equalTo === auth.uid",
+        "$id": {
+          ".read": true,
+          ".write": "auth != null && auth.token.email_verified === true && ((!data.exists() && newData.child('owner').val() === auth.uid) || (data.child('owner').val() === auth.uid && !newData.exists()))"
+        }
+      },
+      "reports": {
+        "$id": {
+          ".write": "auth != null && auth.token.email_verified === true && !data.exists() && newData.exists()"
+        }
+      }
+    }
+  }
+}

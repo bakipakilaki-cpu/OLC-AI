@@ -39,7 +39,7 @@
       </label>
       <label>Password
         <div class="pass-input-wrap">
-          <input type="password" id="dGatePass" placeholder="Enter password (min 4 chars)" />
+          <input type="password" id="dGatePass" placeholder="Password (at least 6 characters)" />
           <button type="button" class="pass-eye-btn" id="dGateTogglePass">Show</button>
         </div>
       </label>
@@ -52,7 +52,8 @@
         <input type="text" id="dQuickCodeInput" maxlength="14" placeholder="1234-5678-9012" style="flex:1;letter-spacing:1px;" />
         <button type="button" class="btn-solid" id="dQuickCodeBtn" style="white-space:nowrap;">Use code</button>
       </div>
-      <div class="modal-status" id="dGateStatus"></div>
+      <button type="button" class="btn-soft" id="dGateForgotBtn" style="width:100%;">Forgot password?</button>
+      <div class="modal-status" id="dGateStatus" role="status"></div>
     </div>
   </div>
 
@@ -213,24 +214,7 @@
                     <option value="olc-ultra-high">OLC Ultra · High</option>
                     <option value="olc-codex-standard">OLC Codex · Standard</option>
                     <option value="olc-codex-high">OLC Codex · High</option>
-                    <option value="olc-local-low">OLC Local · Low</option>
-                    <option value="olc-local-fast">OLC Local · Fast</option>
-                    <option value="olc-local-standard">OLC Local · Standard</option>
-                    <option value="olc-local-high">OLC Local · High</option>
                   </select>
-                  <div id="ollamaInstallBar" style="display:none;margin-top:6px;padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(59,130,246,0.35);font-size:12px;color:#e2e8f0;gap:8px;flex-direction:column;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                      <span id="ollamaInstallText">Checking local model...</span>
-                      <span id="ollamaInstallTime" style="color:#93c5fd;font-variant-numeric:tabular-nums;">0s</span>
-                    </div>
-                    <div style="height:4px;background:rgba(255,255,255,0.1);border-radius:999px;overflow:hidden;">
-                      <div id="ollamaInstallProgress" style="height:100%;width:35%;background:#3b82f6;transition:width 0.3s ease;"></div>
-                    </div>
-                    <div id="ollamaFixActions" style="display:none;gap:6px;margin-top:2px;">
-                      <button type="button" id="ollamaFixFastBtn" style="padding:4px 8px;border-radius:6px;border:1px solid rgba(59,130,246,0.4);background:rgba(59,130,246,0.18);color:#93c5fd;cursor:pointer;font-size:11px;">Fix with OLC Fast</button>
-                      <button type="button" id="ollamaFixCodexBtn" style="padding:4px 8px;border-radius:6px;border:1px solid rgba(139,92,246,0.4);background:rgba(139,92,246,0.18);color:#c4b5fd;cursor:pointer;font-size:11px;">Fix with OLC Codex</button>
-                    </div>
-                  </div>
                   <button class="circle-tool" id="desktopVoiceBtn" title="Voice Mode (5 Voices)">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                       <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
@@ -261,6 +245,17 @@
       </div>
     </main>
   </div>
+
+  <dialog class="olc-dialog" id="pairDialog" aria-labelledby="pairTitle">
+    <h3 id="pairTitle">Let this browser control your computer?</h3>
+    <p><strong id="pairName"></strong> will be able to open files, run commands and see the screen on this computer.</p>
+    <p>Allow it only if this same code is on the other screen:</p>
+    <p id="pairCode" style="font:600 26px/1.3 ui-monospace,monospace;letter-spacing:2px;text-align:center;"></p>
+    <div class="btn-row" style="display:flex;gap:8px;">
+      <button type="button" class="btn-soft" id="pairDenyBtn">Don't allow</button>
+      <button type="button" class="btn-solid" id="pairAllowBtn">Allow</button>
+    </div>
+  </dialog>
 
   <!-- Account Settings & Usage Dialog -->
   <div class="modal-backdrop hidden" id="accountModal">
@@ -312,10 +307,6 @@
               <option value="olc-smart-high">OLC Smart · High</option>
               <option value="olc-codex-standard">OLC Codex · Standard</option>
               <option value="olc-codex-high">OLC Codex · High</option>
-              <option value="olc-local-low">OLC Local · Low</option>
-              <option value="olc-local-fast">OLC Local · Fast</option>
-              <option value="olc-local-standard">OLC Local · Standard</option>
-              <option value="olc-local-high">OLC Local · High</option>
               <option value="olc-fast-standard">OLC Fast</option>
             </select>
             <button class="btn-solid" id="dCreateKeyBtn" style="padding:6px 12px;font-size:12px;">Create Key</button>
@@ -325,7 +316,6 @@
 
         <div id="dAdminPanel" class="hidden" style="display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,0.02);">
           <div style="font-size:12px;font-weight:600;color:#fde68a;">Admin Console (Unlimited Credits &amp; Keys)</div>
-          <input type="password" id="dAdminPass" placeholder="Admin password" aria-label="Admin password" style="padding:6px 10px;font-size:13px;" />
           <div style="display:flex;gap:6px;">
             <input type="number" id="dAdminCreditsAmt" value="1000" min="1" placeholder="Credits" style="width:110px;background:var(--sidebar);border:1px solid var(--border);border-radius:8px;padding:6px 8px;color:var(--text);font-size:12px;" />
             <button class="btn-solid" id="dAdminGenCodeBtn" style="padding:6px 10px;font-size:12px;">Generate Credit Code</button>
@@ -352,6 +342,10 @@
             <input type="password" id="dNewPass" placeholder="New password" aria-label="New password" style="flex:1;min-width:0;padding:7px 10px;font-size:13px;" />
             <button class="btn-soft" id="dChangePassBtn" style="padding:7px 12px;font-size:12px;">Change</button>
           </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div style="font-size:12px;color:var(--muted);">Browsers allowed to use Remote access</div>
+          <div id="dPairedList" style="display:flex;flex-direction:column;gap:5px;"></div>
         </div>
         <div style="display:flex;gap:8px;">
           <button class="btn-soft" id="dClearMemBtn" style="flex:1;">Reset Learned Memory</button>

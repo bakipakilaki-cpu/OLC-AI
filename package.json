@@ -8,7 +8,8 @@
     "start:desktop": "cd desktop && npm start",
     "dev": "node server/index.js",
     "deploy:hosting": "firebase deploy --only hosting",
-    "sync:design": "cp web/design.css web/lens.svg web/icon.svg desktop/"
+    "sync:design": "cp web/design.css web/lens.svg web/icon.svg desktop/",
+    "test:auth": "firebase emulators:exec --project olc-ai-desktop --only auth,database \"node test/auth.test.js\""
   },
   "keywords": [
     "olc-desktop",

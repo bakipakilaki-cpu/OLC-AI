@@ -39,6 +39,9 @@ function execFilePromise(bin, args, opts = {}) {
       { maxBuffer: 15 * 1024 * 1024, timeout: 20000, windowsHide: true, ...opts },
       (err, stdout, stderr) => {
         if (err) {
+          if (err.code === 'ENOENT' && bin === 'xdotool') {
+            return reject(new Error('Mouse and keyboard control needs xdotool. Install it with your package manager, for example: sudo apt install xdotool'));
+          }
           return reject(new Error(stderr?.trim() || err.message));
         }
         resolve({ stdout: stdout || '', stderr: stderr || '' });
@@ -47,8 +50,17 @@ function execFilePromise(bin, args, opts = {}) {
   });
 }
 
+// The desktop app fills these in: it knows the real screen and draws the OLC arrow.
+const hooks = {
+  screenSize: null, // () => ({ width, height, scale }) of the primary screen
+  beforeInput: null, // async () => {} clears OLC windows out of the way, throws when the system blocks input
+  point: null, // async (x, y) => {} moves the visible arrow there
+  clicked: null // (x, y) => {} shows the click
+};
+
 async function getScreenSize() {
   const platform = process.platform;
+  if (hooks.screenSize) return hooks.screenSize();
   try {
     if (platform === 'darwin') {
       const { stdout } = await execFilePromise('osascript', [
@@ -122,24 +134,51 @@ function normalizeCoord(val, maxDim) {
   return Math.max(0, Math.min(maxDim - 1, Math.round(num)));
 }
 
-async function runMacSwiftPointer(swiftBody) {
-  const swiftCode = `import Foundation\nimport CoreGraphics\n${swiftBody}`;
-  await execFilePromise('swift', ['-e', swiftCode]);
+const MAC_BLOCKED = 'macOS is blocking mouse and keyboard control. Open System Settings > Privacy & Security > Accessibility and turn on OLC Desktop. If it is already on, remove it with the minus button and add it again, then restart OLC.';
+
+// Uses the scripting built into macOS, so it works without Xcode tools.
+async function runMacPointer(body, args = []) {
+  const script = `ObjC.import('CoreGraphics'); ObjC.import('ApplicationServices');
+function run(argv) {
+  const [x, y, right, count] = argv.map(Number);
+  if (!$.AXIsProcessTrusted()) return 'blocked';
+  const post = (type, clicks) => {
+    const ev = $.CGEventCreateMouseEvent($(), type, { x, y }, right ? 1 : 0);
+    if (clicks) $.CGEventSetIntegerValueField(ev, 1, clicks);
+    $.CGEventPost(0, ev);
+  };
+  ${body}
+  return 'ok';
+}`;
+  const { stdout } = await execFilePromise('osascript', ['-l', 'JavaScript', '-e', script, ...args.map(String)]);
+  const out = stdout.trim();
+  if (out === 'blocked') throw new Error(MAC_BLOCKED);
+  if (out !== 'ok') throw new Error('The mouse did not reach the target, so nothing was clicked.');
+}
+
+// macOS drops events silently, so check that the pointer arrived before pressing.
+const MAC_MOVE = `
+  post(5);
+  delay(0.04);
+  const at = $.CGEventGetLocation($.CGEventCreate($()));
+  if (Math.abs(at.x - x) > 3 || Math.abs(at.y - y) > 3) return 'missed';`;
+
+async function toScreenPoint(x, y) {
+  const { width, height, scale = 1 } = await getScreenSize();
+  const px = normalizeCoord(x, width);
+  const py = normalizeCoord(y, height);
+  // xdotool counts physical pixels
+  const k = process.platform === 'linux' ? scale : 1;
+  return { px, py, sx: Math.round(px * k), sy: Math.round(py * k) };
 }
 
 async function moveMouse(x, y) {
-  const { width, height } = await getScreenSize();
-  const px = normalizeCoord(x, width);
-  const py = normalizeCoord(y, height);
+  const { px, py, sx, sy } = await toScreenPoint(x, y);
   const platform = process.platform;
+  if (hooks.point) await hooks.point(px, py);
 
   if (platform === 'darwin') {
-    await runMacSwiftPointer(`
-let pt = CGPoint(x: ${px}, y: ${py})
-if let ev = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
-  ev.post(tap: .cghidEventTap)
-}
-`);
+    await runMacPointer(MAC_MOVE, [px, py, 0, 0]);
   } else if (platform === 'win32') {
     const ps = `
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class M { [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y); }'
@@ -147,36 +186,24 @@ Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; pu
 `;
     await execFilePromise('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps]);
   } else {
-    await execFilePromise('xdotool', ['mousemove', String(px), String(py)]);
+    await execFilePromise('xdotool', ['mousemove', String(sx), String(sy)]);
   }
   return { ok: true, action: 'move_mouse', x: px, y: py };
 }
 
 async function clickMouse(x, y, button = 'left', count = 1) {
-  const { width, height } = await getScreenSize();
-  const px = normalizeCoord(x, width);
-  const py = normalizeCoord(y, height);
+  const { px, py, sx, sy } = await toScreenPoint(x, y);
   const platform = process.platform;
+  if (hooks.point) await hooks.point(px, py);
 
   if (platform === 'darwin') {
-    const isRight = button === 'right';
-    const downType = isRight ? '.rightMouseDown' : '.leftMouseDown';
-    const upType = isRight ? '.rightMouseUp' : '.leftMouseUp';
-    const btn = isRight ? '.right' : '.left';
-    await runMacSwiftPointer(`
-let pt = CGPoint(x: ${px}, y: ${py})
-CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: ${btn})?.post(tap: .cghidEventTap)
-usleep(25000)
-for i in 1...${Math.max(1, count)} {
-  let down = CGEvent(mouseEventSource: nil, mouseType: ${downType}, mouseCursorPosition: pt, mouseButton: ${btn})
-  let up = CGEvent(mouseEventSource: nil, mouseType: ${upType}, mouseCursorPosition: pt, mouseButton: ${btn})
-  down?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
-  up?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
-  down?.post(tap: .cghidEventTap)
-  up?.post(tap: .cghidEventTap)
-  usleep(45000)
-}
-`);
+    await runMacPointer(`${MAC_MOVE}
+  for (let i = 1; i <= count; i++) {
+    post(right ? 3 : 1, i);
+    delay(0.03);
+    post(right ? 4 : 2, i);
+    delay(0.05);
+  }`, [px, py, button === 'right' ? 1 : 0, Math.max(1, count)]);
   } else if (platform === 'win32') {
     const downFlag = button === 'right' ? '0x0008' : '0x0002';
     const upFlag = button === 'right' ? '0x0010' : '0x0004';
@@ -192,12 +219,13 @@ for ($i=0; $i -lt ${Math.max(1, count)}; $i++) {
     await execFilePromise('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps]);
   } else {
     const btnNum = button === 'right' ? '3' : '1';
-    const args = ['mousemove', String(px), String(py), 'click'];
+    const args = ['mousemove', String(sx), String(sy), 'click'];
     if (count > 1) args.push('--repeat', String(count));
     args.push(btnNum);
     await execFilePromise('xdotool', args);
   }
-  return { ok: true, action: count > 1 ? 'double_click' : 'click', x: px, y: py, button };
+  if (hooks.clicked) hooks.clicked(px, py);
+  return { ok: true, action: count > 1 ? 'double_click' : button === 'right' ? 'right_click' : 'click', x: px, y: py, button };
 }
 
 async function typeText(text) {
@@ -241,11 +269,7 @@ async function scrollScreen(dy = -300) {
   const platform = process.platform;
   const amount = Math.round(Number(dy) || -300);
   if (platform === 'darwin') {
-    await runMacSwiftPointer(`
-if let ev = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: ${amount}, wheel2: 0, wheel3: 0) {
-  ev.post(tap: .cghidEventTap)
-}
-`);
+    await runMacPointer(`$.CGEventPost(0, $.CGEventCreateScrollWheelEvent($(), 0, 1, ${amount}));`);
   } else if (platform === 'win32') {
     const ps = `
 Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class M { [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, int d, UIntPtr e); }'
@@ -443,10 +467,18 @@ function searchFolderFiles(cwd, query) {
   return { ok: true, action: 'search_files', query, matches };
 }
 
+const POINT_ACTIONS = new Set(['move_mouse', 'click', 'double_click', 'right_click']);
+const INPUT_ACTIONS = new Set([...POINT_ACTIONS, 'type_text', 'press_key', 'scroll']);
+
 async function executeAction(action, context = {}) {
   if (!action || typeof action !== 'object') throw new Error('Invalid action');
   const type = action.type;
   const cwd = context.cwd;
+  // Without this a click with no position would land in the top left corner.
+  if (POINT_ACTIONS.has(type) && ![action.x, action.y].every((v) => v !== null && v !== '' && Number.isFinite(Number(v)))) {
+    throw new Error(`${type} needs x and y`);
+  }
+  if (INPUT_ACTIONS.has(type) && hooks.beforeInput) await hooks.beforeInput();
   if (type === 'move_mouse') return moveMouse(action.x, action.y);
   if (type === 'click') return clickMouse(action.x, action.y, action.button || 'left', 1);
   if (type === 'double_click') return clickMouse(action.x, action.y, action.button || 'left', 2);
@@ -464,6 +496,8 @@ async function executeAction(action, context = {}) {
 }
 
 module.exports = {
+  hooks,
+  MAC_BLOCKED,
   getScreenSize,
   captureScreen,
   moveMouse,

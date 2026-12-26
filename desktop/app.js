@@ -1,6 +1,5 @@
 (() => {
   const ADMIN_EMAIL = 'bakipakilaki@gmail.com';
-  const RTDB_BASE = 'https://olc-ai-desktop-default-rtdb.europe-west1.firebasedatabase.app/olc_ai';
 
   const state = {
     space: 'home', // 'home' (no-folder unified chat) | 'code' (multi-folder coding chats)
@@ -54,11 +53,7 @@
   }
 
   async function rtdb(subPath, method = 'GET', body = null) {
-    const opts = { method, headers: { 'Content-Type': 'application/json' } };
-    if (body !== null) opts.body = JSON.stringify(body);
-    const r = await fetch(`${RTDB_BASE}${subPath}.json`, opts);
-    if (!r.ok) throw new Error(`Database error (${r.status})`);
-    return r.json();
+    return window.olcDesktop.db(subPath, method, body);
   }
 
   function isUnlimited(user) {
@@ -1059,7 +1054,7 @@
       }
       const adminPanel = document.getElementById('dAdminPanel');
       if (adminPanel) {
-        adminPanel.classList.toggle('hidden', !isUnlimited(state.user));
+        adminPanel.classList.toggle('hidden', !state.isAdmin);
       }
       await loadDesktopApiKeys();
     } catch (_) {}
@@ -1147,23 +1142,117 @@
       platform: plat,
       cwd: state.selectedFolder || null,
       online: true,
+      paired: Object.fromEntries(Object.keys(loadPaired()).map((id) => [id, true])),
       lastSeen: Date.now()
     }).catch(() => {});
+  }
+
+  // Remote access: each browser has its own key. Only the owner, sitting at this computer, can allow
+  // one, and every job must be signed by it. A stolen sign-in alone cannot run anything here.
+  const JOB_MAX_AGE_MS = 2 * 60 * 1000;
+  const pairedStoreKey = () => `olc_remote_paired_${encodeEmailKey(state.user?.email)}`;
+  const loadPaired = () => JSON.parse(localStorage.getItem(pairedStoreKey()) || '{}');
+  const savePaired = (all) => localStorage.setItem(pairedStoreKey(), JSON.stringify(all));
+  let pairRequest = null;
+
+  async function pairingCode(clientId, jwk) {
+    const text = [state.deviceId, clientId, jwk.x, jwk.y].join('|');
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+    const code = Array.from(hash.slice(0, 8)).map((b) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
+    return `${code.slice(0, 4)}-${code.slice(4)}`;
+  }
+
+  async function checkPairRequests() {
+    const dialog = document.getElementById('pairDialog');
+    if (pairRequest || dialog.open) return;
+    const base = `/remote/${encodeEmailKey(state.user.email)}/pairing/${state.deviceId}`;
+    const waiting = await rtdb(base).catch(() => null);
+    const [clientId, req] = Object.entries(waiting || {})[0] || [];
+    if (!clientId || pairRequest || !state.remoteEnabled) return;
+    const { x, y } = req?.key || {};
+    if (typeof x !== 'string' || typeof y !== 'string' || Date.now() - Number(req.createdAt) > 10 * 60 * 1000) {
+      await rtdb(`${base}/${encodeURIComponent(clientId)}`, 'DELETE').catch(() => {});
+      return;
+    }
+    // Keep this exact key: the one shown is the one that gets allowed.
+    pairRequest = { clientId, base, name: String(req.name || 'Browser').slice(0, 60), key: { kty: 'EC', crv: 'P-256', x, y } };
+    document.getElementById('pairName').textContent = pairRequest.name;
+    document.getElementById('pairCode').textContent = await pairingCode(clientId, pairRequest.key);
+    dialog.showModal();
+    document.getElementById('pairDenyBtn').focus();
+  }
+
+  async function answerPairRequest(allow) {
+    const req = pairRequest;
+    document.getElementById('pairDialog').close();
+    if (!req) return;
+    if (allow) savePaired({ ...loadPaired(), [req.clientId]: { name: req.name, key: req.key, pairedAt: Date.now() } });
+    await rtdb(`${req.base}/${encodeURIComponent(req.clientId)}`, 'DELETE').catch(() => {});
+    pairRequest = null;
+    renderPairedList();
+    publishRemoteHeartbeat();
+  }
+
+  function renderPairedList() {
+    const list = document.getElementById('dPairedList');
+    if (!list) return;
+    const paired = Object.entries(loadPaired());
+    list.textContent = paired.length ? '' : 'None yet. Turn on Remote access, then open the Remote tab on olcai.web.app.';
+    paired.forEach(([clientId, p]) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;';
+      const name = document.createElement('span');
+      name.textContent = `${p.name}, allowed ${new Date(p.pairedAt).toLocaleDateString()}`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-soft';
+      btn.textContent = 'Remove';
+      btn.onclick = () => {
+        const all = loadPaired();
+        delete all[clientId];
+        savePaired(all);
+        renderPairedList();
+        publishRemoteHeartbeat();
+      };
+      row.append(name, btn);
+      list.appendChild(row);
+    });
+  }
+
+  async function openSignedJob(jobId, envelope) {
+    const client = Object.hasOwn(loadPaired(), envelope.clientId) ? loadPaired()[envelope.clientId] : null;
+    if (!client) throw new Error('This browser is not allowed on that computer yet.');
+    const key = await crypto.subtle.importKey('jwk', client.key, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    const sig = Uint8Array.from(atob(String(envelope.sig)), (c) => c.charCodeAt(0));
+    const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, sig, new TextEncoder().encode(String(envelope.payload)));
+    if (!ok) throw new Error('The request was not signed by an allowed browser.');
+    const job = JSON.parse(envelope.payload);
+    if (job.id !== jobId || job.deviceId !== state.deviceId) throw new Error('The request was meant for another computer.');
+    if (!(Math.abs(Date.now() - job.sentAt) < JOB_MAX_AGE_MS)) throw new Error('The request is too old, or the clocks on the two devices differ.');
+    // Each signed job runs once, also after a restart.
+    const seen = Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem('olc_remote_seen') || '{}'))
+      .filter(([, at]) => Date.now() - at < JOB_MAX_AGE_MS * 2));
+    if (Object.hasOwn(seen, jobId)) throw new Error('This request already ran.');
+    seen[jobId] = Date.now();
+    localStorage.setItem('olc_remote_seen', JSON.stringify(seen));
+    return job;
   }
 
   async function pollRemoteQueue() {
     if (!state.user?.email || !state.remoteEnabled) return;
     const key = encodeEmailKey(state.user.email);
+    checkPairRequests();
     const queue = await rtdb(`/remote/${key}/queues/${state.deviceId}`).catch(() => null);
-    if (!queue || typeof queue !== 'object') return;
+    if (!queue || typeof queue !== 'object' || !state.remoteEnabled) return;
 
-    for (const [jobId, job] of Object.entries(queue)) {
-      if (!job || job.status !== 'pending' || state.processingRemoteJobs.has(jobId)) continue;
+    for (const [jobId, envelope] of Object.entries(queue)) {
+      if (!envelope || state.processingRemoteJobs.has(jobId)) continue;
       state.processingRemoteJobs.add(jobId);
-      rtdb(`/remote/${key}/queues/${state.deviceId}/${jobId}`, 'DELETE').catch(() => {});
 
       (async () => {
         try {
+          await rtdb(`/remote/${key}/queues/${state.deviceId}/${jobId}`, 'DELETE');
+          const job = await openSignedJob(jobId, envelope);
           if (job.type === 'browse_dir') {
             const browseRes = await api('/api/fs/browse', { path: job.path || state.selectedFolder || null });
             await rtdb(`/remote/${key}/results/${jobId}`, 'PUT', {
@@ -1351,6 +1440,29 @@
     document.getElementById('dGateStatus').textContent = '';
   }
 
+  function acceptSession(res) {
+    state.user = res.user;
+    state.uid = res.uid;
+    state.isAdmin = Boolean(res.isAdmin);
+    localStorage.setItem('olc_user', JSON.stringify(state.user));
+    updateGateAndProfile();
+  }
+
+  // The account shown at start is only a copy. Drop it when the real sign-in is gone.
+  async function restoreSession() {
+    const res = await api('/api/auth/session').catch(() => ({ offline: true }));
+    if (res.ok) {
+      acceptSession(res);
+      loadUserChats();
+    } else if (!res.offline && state.user) {
+      state.user = null;
+      localStorage.removeItem('olc_user');
+      stopRemoteRelay();
+      updateGateAndProfile();
+      document.getElementById('dGateStatus').textContent = 'Please sign in again. If your old password does not work, use Forgot password.';
+    }
+  }
+
   async function authenticate(actionOverride) {
     const action = actionOverride || state.authMode || 'login';
     const email = document.getElementById('dGateEmail').value.trim();
@@ -1374,9 +1486,7 @@
         status.textContent = j.error || 'Authentication failed.';
         return;
       }
-      state.user = j.user;
-      localStorage.setItem('olc_user', JSON.stringify(state.user));
-      updateGateAndProfile();
+      acceptSession(j);
       await loadUserChats();
     } finally {
       if (btn) {
@@ -1422,10 +1532,8 @@
       try {
         const res = await api('/api/auth/redeem-login-code', { code });
         if (!res.ok || !res.user) throw new Error(res.error || 'Invalid code');
-        state.user = res.user;
-        localStorage.setItem('olc_user', JSON.stringify(state.user));
+        acceptSession(res);
         if (inp) inp.value = '';
-        updateGateAndProfile();
         await Promise.all([loadUserChats(), refreshUsageModal()]);
       } catch (err) {
         if (status) { status.textContent = err.message || 'Code login failed'; status.style.color = '#f87171'; }
@@ -1441,6 +1549,19 @@
     document.getElementById('dGatePass').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') authenticate();
     });
+    document.getElementById('dGateForgotBtn').onclick = async () => {
+      const email = document.getElementById('dGateEmail').value.trim();
+      const status = document.getElementById('dGateStatus');
+      if (!email.includes('@')) {
+        status.textContent = 'Type your email above first.';
+        return;
+      }
+      await api('/api/auth/reset', { email });
+      status.textContent = 'If that account exists, we sent a link for setting a new password.';
+    };
+    document.getElementById('pairAllowBtn').onclick = () => answerPairRequest(true);
+    document.getElementById('pairDenyBtn').onclick = () => answerPairRequest(false);
+    document.getElementById('pairDialog').addEventListener('cancel', (e) => { e.preventDefault(); answerPairRequest(false); });
     document.getElementById('dRemoteToggleBtn')?.addEventListener('click', toggleRemoteAccess);
     document.getElementById('composerPhotoBtn')?.addEventListener('click', () => {
       state.photoMode = !state.photoMode;
@@ -1562,17 +1683,18 @@
         if (status) status.textContent = 'Enter a slug (min 2 chars).';
         return;
       }
-      await fetch(`https://olc-ai-desktop-default-rtdb.europe-west1.firebasedatabase.app/olc_ai/sites/${slug}.json`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug, html: currentPreviewHtml, ownerEmail: state.user?.email || 'desktop', updatedAt: Date.now() })
-      });
-      if (status) status.textContent = `Published: https://olcai.web.app/${slug}`;
+      try {
+        await rtdb(`/sites/${slug}`, 'PUT', { slug, html: currentPreviewHtml, owner: state.uid, updatedAt: Date.now() });
+        if (status) status.textContent = `Published: https://olcai.web.app/${slug}`;
+      } catch (_) {
+        if (status) status.textContent = 'Not published. The name may be taken, so try another one.';
+      }
     });
 
     document.getElementById('openAccountBtn').onclick = () => {
       document.getElementById('accountModal').classList.remove('hidden');
       refreshUsageModal();
+      renderPairedList();
     };
     document.getElementById('closeAccountModal').onclick = () => document.getElementById('accountModal').classList.add('hidden');
 
@@ -1590,7 +1712,12 @@
       refreshUsageModal();
     };
 
-    const signOutDesktop = () => {
+    const signOutDesktop = async () => {
+      const key = encodeEmailKey(state.user?.email);
+      stopRemoteRelay();
+      await rtdb(`/remote/${key}/devices/${state.deviceId}/online`, 'PUT', false).catch(() => {});
+      await api('/api/auth/logout').catch(() => {});
+      state.isAdmin = false;
       state.user = null;
       state.chats = [];
       state.activeChatId = null;
@@ -1672,8 +1799,6 @@
       const msgEl = document.getElementById('acctMsg');
       try {
         const res = await api('/api/codes/generate', {
-          adminEmail: state.user?.email,
-          adminPassword: document.getElementById('dAdminPass').value,
           type: 'credits',
           creditsAmount
         });
@@ -1694,8 +1819,6 @@
       if (!targetEmail) return;
       try {
         const res = await api('/api/admin/credits', {
-          adminEmail: state.user?.email,
-          adminPassword: document.getElementById('dAdminPass').value,
           targetEmail,
           credits: amount
         });
@@ -2068,10 +2191,11 @@
       const chat = getActiveChat();
       if (!chat || !chat.messages?.length) return;
       const btn = document.getElementById('desktopShareChatBtn');
-      const shareId = 'sh_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+      const shareId = 'sh_' + crypto.randomUUID().replace(/-/g, '');
       try {
         await rtdb(`/shared_chats/${shareId}`, 'PUT', {
           id: shareId,
+          owner: state.uid,
           title: chat.title || 'Shared OLC Chat',
           messages: chat.messages.slice(-60).map((m) => ({
             role: m.role,
@@ -2149,90 +2273,12 @@
   bind();
   updateGateAndProfile();
   refreshFolderUI();
-  if (state.user) loadUserChats();
-})();
-
-// ===== OLC LOCAL (OLLAMA) INSTALL BAR & AUTO-FIX =====
-(function initOllamaInstallBar() {
-  const modelSelect = document.getElementById('modelSelect');
-  const bar = document.getElementById('ollamaInstallBar');
-  const textEl = document.getElementById('ollamaInstallText');
-  const timeEl = document.getElementById('ollamaInstallTime');
-  const progEl = document.getElementById('ollamaInstallProgress');
-  const fixActions = document.getElementById('ollamaFixActions');
-  const fixFastBtn = document.getElementById('ollamaFixFastBtn');
-  const fixCodexBtn = document.getElementById('ollamaFixCodexBtn');
-  if (!modelSelect || !bar) return;
-
-  let timer = null;
-  let lastError = '';
-
-  async function checkOrInstallLocal(modelId) {
-    if (!String(modelId).startsWith('olc-local')) {
-      bar.style.display = 'none';
-      if (timer) clearInterval(timer);
-      return;
-    }
-    const tier = modelId.replace('olc-local-', '') || 'standard';
-    bar.style.display = 'flex';
-    fixActions.style.display = 'none';
-    progEl.style.width = '30%';
-    progEl.style.background = '#3b82f6';
-    textEl.textContent = `Checking / installing OLC Local (${tier})...`;
-    let sec = 0;
-    timeEl.textContent = '0s';
-    if (timer) clearInterval(timer);
-    timer = setInterval(() => {
-      sec++;
-      timeEl.textContent = `${sec}s`;
-    }, 1000);
-
-    try {
-      const { url, token } = await window.olcDesktop.apiInfo();
-      const res = await fetch(`${url}/api/ollama/pull`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-OLC-Local': token },
-        body: JSON.stringify({ tier })
-      });
-      const data = await res.json().catch(() => ({}));
-      clearInterval(timer);
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Failed to install local model');
-      }
-      progEl.style.width = '100%';
-      progEl.style.background = '#22c55e';
-      textEl.textContent = `Ready: ${data.model}`;
-      setTimeout(() => { bar.style.display = 'none'; }, 2500);
-    } catch (err) {
-      clearInterval(timer);
-      lastError = err.message || 'Ollama error';
-      progEl.style.width = '100%';
-      progEl.style.background = '#ef4444';
-      textEl.textContent = `Failed: ${lastError}`;
-      fixActions.style.display = 'flex';
-    }
-  }
-
-  function triggerFix(targetModel) {
-    modelSelect.value = targetModel;
-    bar.style.display = 'none';
-    const input = document.getElementById('promptBox');
-    if (input) {
-      input.value = `Fix this OLC Local / Ollama error on my Mac and run the commands needed: ${lastError}`;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    const sendBtn = document.getElementById('sendBtn');
-    if (sendBtn) sendBtn.click();
-  }
-
-  modelSelect.addEventListener('change', () => checkOrInstallLocal(modelSelect.value));
-  fixFastBtn?.addEventListener('click', () => triggerFix('olc-fast-standard'));
-  fixCodexBtn?.addEventListener('click', () => triggerFix('olc-codex-standard'));
+  restoreSession();
 })();
 
 // ===== IN-APP "RESTART TO UPDATE" CHECK =====
 (function initUpdateBanner() {
-  const CURRENT_VERSION = '1.0.0';
+  const CURRENT_VERSION = '1.1.0';
   async function checkUpdate() {
     try {
       const res = await fetch('https://olcai.web.app/downloads/version.json', { cache: 'no-store' });
@@ -2301,7 +2347,7 @@
   }, true);
 })();
 
-// ===== OLC BUILT-IN PLUGINS (LOCAL OLLAMA, WEBLLM, GMAIL, PLUGIN CREATOR) & GEMINI OAUTH =====
+// ===== OLC BUILT-IN PLUGINS (GMAIL, PLUGIN CREATOR) & GEMINI OAUTH =====
 (function initOlcBuiltInPlugins() {
   const modal = document.getElementById('extensionsModal');
   if (!modal) return;
@@ -2314,16 +2360,6 @@
   sec.innerHTML = `
     <div style="font-size:12px;font-weight:600;color:#93c5fd;">OLC Official Plugins</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-      <div style="padding:10px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.18);">
-        <div style="font-weight:600;font-size:12.5px;">OLC Local (Ollama)</div>
-        <div style="font-size:11px;color:#94a3b8;margin:3px 0 8px;">Download & run local coding models free.</div>
-        <button type="button" id="pluginInstallLocalBtn" class="btn-primary" style="padding:5px 10px;font-size:11px;">Install &amp; Enable</button>
-      </div>
-      <div style="padding:10px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.18);">
-        <div style="font-weight:600;font-size:12.5px;">OLC WebLLM</div>
-        <div style="font-size:11px;color:#94a3b8;margin:3px 0 8px;">Free in-app WebGPU LLM (no server needed).</div>
-        <button type="button" id="pluginInstallWebLlmBtn" class="btn-primary" style="padding:5px 10px;font-size:11px;">Enable WebLLM</button>
-      </div>
       <div style="padding:10px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.18);">
         <div style="font-weight:600;font-size:12.5px;">Gmail Plugin</div>
         <div style="font-size:11px;color:#94a3b8;margin:3px 0 8px;">Read &amp; send emails via OLC AI.</div>
@@ -2344,28 +2380,6 @@
   body.appendChild(sec);
 
   const statusEl = document.getElementById('olcPluginStatus');
-  document.getElementById('pluginInstallLocalBtn')?.addEventListener('click', async () => {
-    statusEl.textContent = 'Installing OLC Local (Ollama qwen2.5-coder:7b)...';
-    try {
-      const { url, token } = await window.olcDesktop.apiInfo();
-      const r = await fetch(`${url}/api/ollama/pull`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-OLC-Local': token },
-        body: JSON.stringify({ tier: 'standard' })
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.ok) throw new Error(d.error || 'Failed to install Ollama model');
-      statusEl.textContent = `OLC Local ready (${d.model})!`;
-    } catch (err) {
-      statusEl.textContent = `Error: ${err.message}`;
-    }
-  });
-
-  document.getElementById('pluginInstallWebLlmBtn')?.addEventListener('click', () => {
-    localStorage.setItem('olc_plugin_webllm', '1');
-    statusEl.textContent = 'OLC WebLLM plugin enabled!';
-  });
-
   document.getElementById('pluginGmailBtn')?.addEventListener('click', () => {
     modal.classList.add('hidden');
     document.getElementById('toggleGmailBtn')?.click();

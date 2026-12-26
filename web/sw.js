@@ -1,5 +1,5 @@
-const CACHE_NAME = 'olc-ai-v9';
-const ASSETS = ['/', '/index.html', '/styles.css', '/enhancements.css', '/design.css', '/lens.svg', '/voice.js', '/app.js', '/enhancements.js', '/icon.svg', '/manifest.webmanifest'];
+const CACHE_NAME = 'olc-ai-v14';
+const ASSETS = ['/', '/index.html', '/styles.css', '/enhancements.css', '/design.css', '/lens.svg', '/voice.js', '/auth.js', '/app.js', '/enhancements.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {}));

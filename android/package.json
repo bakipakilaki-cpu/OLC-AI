@@ -1,10 +1,12 @@
 {
-  "name": "android",
+  "name": "olc-phone",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "OLC Phone: Android app for Google Play",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "sync": "node scripts/build-web.mjs && cap sync android",
+    "sync:test": "node scripts/build-web.mjs --emulators && cap sync android",
+    "build:debug": "npm run sync && cd android && JAVA_HOME=$(/usr/libexec/java_home -v 21) ./gradlew assembleDebug",
+    "build:release": "npm run sync && cd android && JAVA_HOME=$(/usr/libexec/java_home -v 21) ./gradlew bundleRelease"
   },
   "keywords": [],
   "author": "",
@@ -14,5 +16,9 @@
     "@capacitor/android": "^9.0.0",
     "@capacitor/cli": "^9.0.0",
     "@capacitor/core": "^9.0.0"
+  },
+  "private": true,
+  "devDependencies": {
+    "firebase": "13.4.0"
   }
 }

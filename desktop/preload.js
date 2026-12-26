@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('olcDesktop', {
   platform: process.platform,
   shortcut: process.platform === 'darwin' ? 'Cmd + Shift + S' : 'Win + Shift + S',
   apiInfo: () => ipcRenderer.invoke('olc:api-info'),
+  db: (subPath, method, body) => ipcRenderer.invoke('olc:db', { subPath, method, body }),
   captureScreen: (opts) => ipcRenderer.invoke('olc:capture-screen', opts),
   selectFolder: () => ipcRenderer.invoke('olc:select-folder'),
   listFiles: (cwd, subDir) => ipcRenderer.invoke('olc:list-files', { cwd, subDir }),

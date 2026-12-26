@@ -134,8 +134,6 @@
               <option value="olc-fast-high">OLC Fast · High</option>
               <option value="olc-codex-standard">OLC Codex · Standard</option>
               <option value="olc-codex-high">OLC Codex · High</option>
-              <option value="olc-local-fast">OLC Local · Fast</option>
-              <option value="olc-local-standard">OLC Local · Standard</option>
             </select>
             <button class="voice-mic-btn" id="olcVoiceMicBtn">Speak</button>
             <button class="voice-stop-btn" id="olcVoiceStopBtn">Stop Audio</button>

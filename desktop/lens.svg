@@ -1,4 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 420" role="img" aria-label="OLC finds a button on the screen and clicks it">
+  <style>
+    /* OLC looks around the screen, finds the button and clicks it. Without motion the picture rests on "Deploy". */
+    .done{opacity:0}
+    .btn,.ring{transform-box:fill-box;transform-origin:center}
+    .ring{opacity:0}
+    @media (prefers-reduced-motion:no-preference){
+      .f,.cur,.btn,.ask,.done,.ok,.ring{animation:8s cubic-bezier(.6,0,.2,1) infinite}
+      .tl{animation-name:tl}.tr{animation-name:tr}.br{animation-name:br}.bl{animation-name:bl}
+      .cur{animation-name:cur}.btn{animation-name:btn}.ask{animation-name:ask}.done,.ok{animation-name:done}.ring{animation-name:ring;animation-timing-function:ease-out}
+    }
+    @keyframes tl{0%,14%,100%{transform:translate(-252px,-128px)}22%,36%{transform:translate(-142px,-126px)}45%{transform:translate(7px,7px)}49%,92%{transform:none}}
+    @keyframes tr{0%,14%,100%{transform:translate(-344px,-128px)}22%,36%{transform:translate(-62px,-126px)}45%{transform:translate(-7px,7px)}49%,92%{transform:none}}
+    @keyframes br{0%,14%,100%{transform:translate(-344px,-126px)}22%,36%{transform:translate(-62px,-98px)}45%{transform:translate(-7px,-7px)}49%,92%{transform:none}}
+    @keyframes bl{0%,14%,100%{transform:translate(-252px,-126px)}22%,36%{transform:translate(-142px,-98px)}45%{transform:translate(7px,-7px)}49%,92%{transform:none}}
+    @keyframes cur{0%,42%,100%{transform:translate(64px,-150px)}56%,62%{transform:none}70%,90%{transform:translate(40px,14px)}}
+    @keyframes btn{0%,57%,64%,100%{transform:none}60%{transform:scale(.93)}}
+    @keyframes ask{0%,60%,96%,100%{opacity:1}62%,92%{opacity:0}}
+    @keyframes done{0%,60%,96%,100%{opacity:0}62%,92%{opacity:1}}
+    @keyframes ring{0%,59%{opacity:0;transform:scale(.2)}60%{opacity:.9;transform:scale(.3)}72%,100%{opacity:0;transform:scale(1.5)}}
+  </style>
   <defs>
     <linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfcfd"/><stop offset="1" stop-color="#e3eaf4"/></linearGradient>
     <linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#23303f"/><stop offset="1" stop-color="#151d28"/></linearGradient>
@@ -16,11 +36,14 @@
     <rect x="46" y="70" width="104" height="262" fill="#dde5f0"/>
     <g fill="#a9b8cb"><rect x="62" y="90" width="66" height="8" rx="4"/><rect x="62" y="112" width="50" height="8" rx="4"/><rect x="62" y="134" width="58" height="8" rx="4"/><rect x="62" y="156" width="40" height="8" rx="4"/></g>
     <g><rect x="174" y="94" width="122" height="9" rx="4.5" fill="#5e7086"/><rect x="190" y="116" width="188" height="9" rx="4.5" fill="#a9b8cb"/><rect x="190" y="138" width="92" height="9" rx="4.5" fill="#2459d8"/><rect x="290" y="138" width="120" height="9" rx="4.5" fill="#a9b8cb"/><rect x="190" y="160" width="152" height="9" rx="4.5" fill="#a9b8cb"/><rect x="174" y="182" width="60" height="9" rx="4.5" fill="#5e7086"/></g>
-    <rect x="331" y="236" width="132" height="46" rx="10" fill="#b9c7da"/><rect x="328" y="231" width="132" height="46" rx="10" fill="#2459d8"/>
+    <rect x="331" y="236" width="132" height="46" rx="10" fill="#b9c7da"/><g class="btn"><rect x="328" y="231" width="132" height="46" rx="10" fill="#2459d8"/><rect class="ok done" x="328" y="231" width="132" height="46" rx="10" fill="#13794a"/>
     <path d="M338 232h112" stroke="#7ea4ff" stroke-width="2" stroke-linecap="round"/>
-    <text x="394" y="260" text-anchor="middle" font-family="-apple-system,Segoe UI,sans-serif" font-size="17" font-weight="600" fill="#fff">Deploy</text>
+    <text x="394" y="260" text-anchor="middle" font-family="-apple-system,Segoe UI,sans-serif" font-size="17" font-weight="600" fill="#fff" class="ask">Deploy</text>
+    <text x="394" y="260" text-anchor="middle" font-family="-apple-system,Segoe UI,sans-serif" font-size="17" font-weight="600" fill="#fff" class="done">Deployed</text></g>
   </g>
-  <path d="M308 230v-20h20M460 210h20v20M480 278v20h-20M328 298h-20v-20" fill="none" stroke="#ff5a3c" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle class="ring" cx="422" cy="256" r="26" fill="none" stroke="#ff5a3c" stroke-width="4"/>
+  <g fill="none" stroke="#ff5a3c" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path class="f tl" d="M308 230v-20h20"/><path class="f tr" d="M460 210h20v20"/><path class="f br" d="M480 278v20h-20"/><path class="f bl" d="M328 298h-20v-20"/></g>
+  <g class="cur">
   <path d="M427 262l13 47 11-17 20-4z" fill="#0d2f86" opacity=".28"/>
-  <path d="M422 256l12 47 11-17 20-4z" fill="#10161e" stroke="#fff" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M422 256l12 47 11-17 20-4z" fill="#10161e" stroke="#fff" stroke-width="3.5" stroke-linejoin="round"/></g>
 </svg>

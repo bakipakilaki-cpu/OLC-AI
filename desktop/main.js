@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, screen, Tray, Menu, nativeImage, dialog, desktopCapturer, session } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, Tray, Menu, nativeImage, dialog, desktopCapturer, session, safeStorage, systemPreferences, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const osControl = require('./os-control');
@@ -10,9 +10,25 @@ const devServer = path.join(__dirname, '..', 'server', 'index.js');
 const localToken = require('crypto').randomBytes(32).toString('hex');
 process.env.OLC_LOCAL_TOKEN = localToken;
 process.env.HOST = '127.0.0.1';
-const { ready: serverReady } = require(fs.existsSync(packagedServer) ? packagedServer : devServer);
+const { ready: serverReady, session: userSession, userDb } = require(fs.existsSync(packagedServer) ? packagedServer : devServer);
 const apiInfo = serverReady.then((port) => ({ url: `http://127.0.0.1:${port}`, token: localToken }));
 apiInfo.catch((err) => console.error('OLC server did not start:', err.message));
+
+// The sign-in is kept encrypted by the system keychain. Without one, it lasts until the app closes.
+const sessionFile = () => path.join(app.getPath('userData'), 'session.bin');
+userSession.store = {
+  load() {
+    try {
+      return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(fs.readFileSync(sessionFile())) : null;
+    } catch (_) {
+      return null;
+    }
+  },
+  save(refreshToken) {
+    if (!refreshToken) return fs.rmSync(sessionFile(), { force: true });
+    if (safeStorage.isEncryptionAvailable()) fs.writeFileSync(sessionFile(), safeStorage.encryptString(refreshToken), { mode: 0o600 });
+  }
+};
 
 let mainWindow = null;
 let overlayWindow = null;
@@ -23,13 +39,125 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+// The OLC arrow: a click-through window over the primary screen that shows where OLC points and clicks.
+let cursorWindow = null;
+let cursorReady = null;
+let inputEndTimer = null;
+let promptsRunning = 0;
+let hiddenForInput = [];
+let askedForAccessibility = false;
+
+function showCursorWindow() {
+  const { bounds } = screen.getPrimaryDisplay();
+  if (!cursorWindow || cursorWindow.isDestroyed()) {
+    cursorWindow = new BrowserWindow({
+      ...bounds,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      hasShadow: false,
+      resizable: false,
+      movable: false,
+      focusable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      enableLargerThanScreen: true,
+      show: false,
+      ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
+      webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+    });
+    cursorWindow.setIgnoreMouseEvents(true);
+    cursorWindow.setAlwaysOnTop(true, 'screen-saver');
+    cursorWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    cursorReady = cursorWindow.loadFile(path.join(__dirname, 'cursor.html'));
+  }
+  cursorWindow.setBounds(bounds);
+  if (!cursorWindow.isVisible()) cursorWindow.showInactive();
+  return cursorReady;
+}
+
+// The arrow is only a picture, so a problem with it must never stop the click itself.
+async function runInCursor(code) {
+  if (!cursorWindow || cursorWindow.isDestroyed()) return;
+  await Promise.race([cursorWindow.webContents.executeJavaScript(`Promise.resolve(${code}).then(() => 0)`).catch(() => {}), sleep(1200)]);
+}
+
+function inCursorWindow({ x, y }) {
+  const origin = cursorWindow.getBounds();
+  return { x: Math.round(x - origin.x), y: Math.round(y - origin.y) };
+}
+
+function endInput() {
+  clearTimeout(inputEndTimer);
+  runInCursor('olcHide()').then(() => sleep(250)).then(() => {
+    if (!inputEndTimer && cursorWindow && !cursorWindow.isDestroyed()) cursorWindow.hide();
+  });
+  inputEndTimer = null;
+  for (const win of hiddenForInput) if (!win.isDestroyed()) win.showInactive();
+  hiddenForInput = [];
+}
+
+function endInputSoon(ms = 1500) {
+  clearTimeout(inputEndTimer);
+  // Between the steps of one request the arrow stays where it is.
+  inputEndTimer = setTimeout(() => (promptsRunning ? endInputSoon(ms) : endInput()), ms);
+}
+
+osControl.hooks.screenSize = () => {
+  const { size, scaleFactor } = screen.getPrimaryDisplay();
+  return { width: size.width, height: size.height, scale: scaleFactor };
+};
+
+osControl.hooks.beforeInput = async () => {
+  if (process.platform === 'darwin' && !systemPreferences.isTrustedAccessibilityClient(false)) {
+    if (!askedForAccessibility) {
+      askedForAccessibility = true;
+      systemPreferences.isTrustedAccessibilityClient(true);
+      shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility').catch(() => {});
+    }
+    throw new Error(osControl.MAC_BLOCKED);
+  }
+  endInputSoon();
+  // OLC's own windows would otherwise catch the click or the typing.
+  const inTheWay = [overlayWindow, mainWindow].filter((w) => w && !w.isDestroyed() && w.isVisible() && !w.isMinimized());
+  if (!inTheWay.length) return;
+  hiddenForInput = [...new Set([...hiddenForInput, ...inTheWay])];
+  inTheWay.forEach((w) => w.hide());
+  if (process.platform === 'darwin') {
+    // Hands the keyboard back to the app the user was in, then lets the arrow show again.
+    app.hide();
+    await sleep(150);
+    app.show();
+  }
+  await sleep(200);
+};
+
+osControl.hooks.point = async (x, y) => {
+  try {
+    await Promise.race([showCursorWindow(), sleep(1500)]);
+    const to = inCursorWindow({ x, y });
+    const from = inCursorWindow(screen.getCursorScreenPoint());
+    await runInCursor(`olcMove(${to.x}, ${to.y}, ${JSON.stringify(from)})`);
+  } catch (_) {}
+};
+
+osControl.hooks.clicked = (x, y) => {
+  if (!cursorWindow || cursorWindow.isDestroyed()) return;
+  const p = inCursorWindow({ x, y });
+  runInCursor(`olcClick(${p.x}, ${p.y})`);
+  endInputSoon();
+};
+
 async function captureDesktopCleanly(hideMain = false) {
+  // The model must see the screen without the arrow.
+  const cursorWasVisible = cursorWindow && !cursorWindow.isDestroyed() && cursorWindow.isVisible();
+  if (cursorWasVisible) cursorWindow.hide();
   const mainWasVisible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible();
   const overlayWasVisible = overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible();
 
   if (overlayWasVisible) overlayWindow.hide();
   if (hideMain && mainWasVisible) mainWindow.hide();
-  if (overlayWasVisible || (hideMain && mainWasVisible)) {
+  if (cursorWasVisible || overlayWasVisible || (hideMain && mainWasVisible)) {
     await sleep(160);
   }
 
@@ -41,8 +169,10 @@ async function captureDesktopCleanly(hideMain = false) {
       types: ['screen'],
       thumbnailSize: { width, height }
     });
-    if (sources && sources.length > 0 && !sources[0].thumbnail.isEmpty()) {
-      const png = sources[0].thumbnail.toPNG();
+    // Clicks go to the primary screen, so the picture has to be of that one.
+    const source = sources.find((s) => s.display_id === String(primary.id)) || sources[0];
+    if (source && !source.thumbnail.isEmpty()) {
+      const png = source.thumbnail.toPNG();
       snap = {
         imageBase64: png.toString('base64'),
         mimeType: 'image/png',
@@ -379,6 +509,7 @@ ipcMain.handle('olc:gemini-detect-account', async () => {
 });
 
 ipcMain.handle('olc:run-prompt', async (_e, payload) => {
+  promptsRunning++;
   try {
     const { url, token } = await apiInfo;
     const resp = await fetch(`${url}/api/chat`, {
@@ -394,10 +525,13 @@ ipcMain.handle('olc:run-prompt', async (_e, payload) => {
     }
   } catch (err) {
     return { ok: false, error: err?.message || 'Local server unavailable' };
+  } finally {
+    promptsRunning--;
   }
 });
 
 ipcMain.handle('olc:api-info', () => apiInfo);
+ipcMain.handle('olc:db', (_e, { subPath, method, body }) => userDb(subPath, method, body));
 
 ipcMain.on('olc:hide-overlay', () => {
   if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.hide();

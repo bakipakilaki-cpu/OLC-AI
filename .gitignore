@@ -9,3 +9,4 @@ android/android/.gradle/
 .DS_Store
 *.log
 .firebase/
+service-account*.json

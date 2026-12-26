@@ -1,17 +1,9 @@
 (() => {
   const ADMIN_EMAIL = 'bakipakilaki@gmail.com';
-  const DEFAULT_ADMIN_PASS_SHA256 = '9500b7953f30f904b79edb7d1eb786294124e40b86300da076abc1ab5daa866d';
   const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const RTDB_BASE = 'https://olc-ai-desktop-default-rtdb.europe-west1.firebasedatabase.app/olc_ai';
-  const FIREBASE_CONFIG = {
-    projectId: 'olc-ai-desktop',
-    appId: '1:368541444239:web:297d9ba5960b4c5718e8fa',
-    databaseURL: 'https://olc-ai-desktop-default-rtdb.europe-west1.firebasedatabase.app',
-    storageBucket: 'olc-ai-desktop.firebasestorage.app',
-    apiKey: 'AIzaSyD6wtXr12RsJlRE805lksqTqJnaYcqUK6U',
-    authDomain: 'olc-ai-desktop.firebaseapp.com',
-    messagingSenderId: '368541444239'
-  };
+  const olcAuth = window.olcAuth;
+  const rtdb = olcAuth.db;
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const TIER_LIMITS = { free: 25, pro: 400, max: 2500, infinity: Infinity };
   const TWENTY_FIVE_MIN_MS = 25 * 60 * 1000;
 
@@ -25,7 +17,6 @@
     memoryNotes: [],
     user: JSON.parse(localStorage.getItem('olc_user') || sessionStorage.getItem('olc_user') || 'null'),
     isAdmin: (localStorage.getItem('olc_is_admin') || sessionStorage.getItem('olc_is_admin')) === '1',
-    adminPassSession: sessionStorage.getItem('olc_admin_pass') || '',
     deferredInstallPrompt: null,
     installers: [],
     voiceController: null,
@@ -33,6 +24,8 @@
     authMode: 'login',
     remoteMode: false,
     remoteDevices: {},
+    remoteClientId: null,
+    pairing: {},
     selectedRemoteDeviceId: null,
     remoteBrowseDir: null,
     remoteParentDir: null,
@@ -79,19 +72,6 @@
   function isUnlimitedUser(user) {
     const e = String(user?.email || '').trim().toLowerCase();
     return e === ADMIN_EMAIL || user?.role === 'admin' || user?.tier === 'infinity' || Boolean(user?.unlimited);
-  }
-
-  async function sha256(text) {
-    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text || '')));
-    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
-  }
-
-  async function rtdb(subPath, method = 'GET', body = null) {
-    const opts = { method, headers: { 'Content-Type': 'application/json' } };
-    if (body !== null) opts.body = JSON.stringify(body);
-    const r = await fetch(`${RTDB_BASE}${subPath}.json`, opts);
-    if (!r.ok) throw new Error(`Database error (${r.status})`);
-    return r.json();
   }
 
   function detectOS() {
@@ -185,7 +165,7 @@
         });
       }
     } catch (err) {
-      if (feed) feed.innerHTML = `<div class="muted-text" style="padding:12px;">${err.message || 'Shared chat not found.'}</div>`;
+      if (feed) feed.innerHTML = `<div class="muted-text" style="padding:12px;">${esc(err.message || 'Shared chat not found.')}</div>`;
     }
     return true;
   }
@@ -700,21 +680,24 @@
     btn.disabled = true;
     try {
       const key = encodeEmailKey(email);
-      const rec = await rtdb(`/users/${key}`);
-      if (rec?.passwordHash && rec.passwordHash !== (await sha256(document.getElementById('deleteAccountPass').value))) {
-        return fail('Incorrect password.');
+      try {
+        await olcAuth.confirmUser(document.getElementById('deleteAccountPass').value);
+      } catch (err) {
+        return fail(olcAuth.errorText(err));
       }
       stopRemotePolling();
-      const [keys, sites] = await Promise.all([rtdb('/api_keys'), rtdb('/sites')]);
-      const owned = (all, node) => Object.entries(all || {})
-        .filter(([, v]) => v?.ownerEmail === email).map(([id]) => `/${node}/${encodeURIComponent(id)}`);
+      const [keys, sites, shared] = await Promise.all([
+        rtdb('/api_keys', 'GET', null, { by: 'ownerEmail', equals: email }),
+        rtdb('/sites', 'GET', null, { by: 'owner', equals: state.uid }),
+        rtdb('/shared_chats', 'GET', null, { by: 'owner', equals: state.uid })
+      ]);
+      const owned = (all, node) => Object.keys(all || {}).map((id) => `/${node}/${encodeURIComponent(id)}`);
       const paths = [`/chats/${key}`, `/memory/${key}`, `/usage/${key}`, `/remote/${key}`,
-        ...owned(keys, 'api_keys'), ...owned(sites, 'sites')];
-      const google = rec?.linkedGoogleEmail || state.user.linkedGoogleEmail;
-      if (google) paths.push(`/google_links/${encodeEmailKey(google)}`);
+        ...owned(keys, 'api_keys'), ...owned(sites, 'sites'), ...owned(shared, 'shared_chats')];
       await Promise.all(paths.map((p) => rtdb(p, 'DELETE')));
       // Last, so a failed attempt can be repeated while still signed in.
       await rtdb(`/users/${key}`, 'DELETE');
+      await olcAuth.deleteUser();
       document.getElementById('deleteAccountDialog').close();
       document.getElementById('logoutBtn').click();
       const gate = document.getElementById('gateFeedback');
@@ -783,7 +766,7 @@
           import('https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js'),
           import('https://www.gstatic.com/firebasejs/13.4.0/firebase-ai.js')
         ]);
-        const app = getApps().length ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
+        const app = getApps().length ? getApps()[0] : initializeApp(olcAuth.CONFIG);
         const ai = getAI(app, { backend: new GoogleAIBackend() });
         return { ai, getGenerativeModel };
       })().catch((err) => {
@@ -933,15 +916,6 @@
   }
 
   async function directBrowserAI({ modelId, messages, mode, attachments, language, webSearch, personaPrompt }) {
-    // Both run on the user's own hardware, so they come before any cloud path.
-    if (modelId === 'olc-webllm') {
-      const res = await window.olcRunWebLLM(messages);
-      return { text: res.text, modelDisplay: res.modelDisplay };
-    }
-    if (String(modelId).startsWith('olc-local')) {
-      throw new Error('OLC Local is free & unlimited, but only works in OLC Desktop or when Remote is connected.');
-    }
-
     const groqKey = localStorage.getItem('olc_byok_groq') || '';
     const geminiKey = localStorage.getItem('olc_byok_gemini') || '';
     const lastText = messages?.[messages.length - 1]?.content || '';
@@ -1105,12 +1079,10 @@
     if (!state.user?.email) throw new Error('Sign in required for Remote.');
     if (!state.selectedRemoteDeviceId) throw new Error('Select an online device first.');
     const key = encodeEmailKey(state.user.email);
-    const jobId = 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
-    const job = { id: jobId, ...payload, createdAt: Date.now(), status: 'pending' };
-    const queuePath = state.selectedRemoteDeviceId === 'default'
-      ? `/remote/${key}/queue/${jobId}`
-      : `/remote/${key}/queues/${state.selectedRemoteDeviceId}/${jobId}`;
-    await rtdb(queuePath, 'PUT', job);
+    const deviceId = state.selectedRemoteDeviceId;
+    const jobId = `job_${crypto.randomUUID()}`;
+    const job = await olcAuth.signJob({ ...payload, id: jobId, deviceId, sentAt: Date.now() });
+    await rtdb(`/remote/${key}/queues/${deviceId}/${jobId}`, 'PUT', job);
 
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -1149,7 +1121,7 @@
       state.remoteEntries = res.entries || [];
       renderRemoteFolderBox();
     } catch (err) {
-      if (entriesEl) entriesEl.innerHTML = `<div class="muted-text" style="font-size:11px;padding:4px;">${err.message}</div>`;
+      if (entriesEl) entriesEl.innerHTML = `<div class="muted-text" style="font-size:11px;padding:4px;">${esc(err.message)}</div>`;
     }
   }
 
@@ -1386,6 +1358,26 @@
     }
   }
 
+  const isPaired = (dev) => Boolean(state.remoteClientId && dev.paired?.[state.remoteClientId]);
+
+  // The computer shows the same code and its owner decides there.
+  async function requestPairing(dev) {
+    try {
+      const { clientId, key } = await olcAuth.remoteKey();
+      state.pairing[dev.deviceId] = await olcAuth.pairingCode(dev.deviceId);
+      const browser = /Edg\//.test(navigator.userAgent) ? 'Edge' : /Firefox\//.test(navigator.userAgent) ? 'Firefox' : /Chrome\//.test(navigator.userAgent) ? 'Chrome' : 'Safari';
+      await rtdb(`/remote/${encodeEmailKey(state.user.email)}/pairing/${dev.deviceId}/${clientId}`, 'PUT', {
+        name: `${browser} on ${osInfo.name}`,
+        key,
+        createdAt: Date.now()
+      });
+    } catch (err) {
+      delete state.pairing[dev.deviceId];
+      alert(err.message || 'Could not ask for access.');
+    }
+    renderRemoteTab();
+  }
+
   function renderRemoteTab() {
     const cardsEl = document.getElementById('remoteTabDevices');
     const expEl = document.getElementById('remoteTabExplorer');
@@ -1417,14 +1409,21 @@
         <div class="remote-card-top">
           <div style="display:flex;align-items:center;gap:8px;">
             <span class="remote-dot ${isOnline ? 'online' : 'offline'}"></span>
-            <strong>${dev.name || dev.deviceId}</strong>
+            <strong>${esc(dev.name || dev.deviceId)}</strong>
           </div>
           <span class="badge">${isSelected ? 'Connected' : (isOnline ? 'Online' : 'Offline')}</span>
         </div>
-        <div class="muted-text" style="font-size:12px;">Platform: ${dev.platform || 'desktop'}</div>
-        <div class="muted-text" style="font-size:12px;word-break:break-all;">Folder: ${dev.cwd || 'Home directory'}</div>
+        <div class="muted-text" style="font-size:12px;">Platform: ${esc(dev.platform || 'desktop')}</div>
+        <div class="muted-text" style="font-size:12px;word-break:break-all;">Folder: ${esc(dev.cwd || 'Home directory')}</div>
+        ${isPaired(dev) ? '' : `<p style="font-size:13px;">${state.pairing[dev.deviceId]
+          ? `On that computer, check that the code is <strong style="font-family:ui-monospace,monospace;">${esc(state.pairing[dev.deviceId])}</strong> and press Allow.`
+          : (isOnline ? 'Click to ask that computer for access.' : 'Turn on Remote access on that computer first.')}</p>`}
       `;
       card.onclick = () => {
+        if (!isPaired(dev)) {
+          if (isOnline) requestPairing(dev);
+          return;
+        }
         state.selectedRemoteDeviceId = dev.deviceId;
         state.remoteMode = true;
         state.remoteBrowseDir = dev.cwd || null;
@@ -1476,29 +1475,15 @@
   }
 
   async function refreshRemoteStatus() {
-    if (!state.user?.email) {
+    if (!state.user?.email || !state.uid) {
       renderRemoteTab();
       return;
     }
     const key = encodeEmailKey(state.user.email);
-    const [devices, legacy] = await Promise.all([
-      rtdb(`/remote/${key}/devices`).catch(() => null),
-      rtdb(`/remote/${key}/device`).catch(() => null)
-    ]);
-    const merged = (devices && typeof devices === 'object') ? { ...devices } : {};
-    if (legacy && typeof legacy === 'object' && legacy.lastSeen && Object.keys(merged).length === 0) {
-      const plat = legacy.hostname || 'desktop';
-      const label = plat === 'darwin' ? 'Mac' : plat === 'win32' ? 'Windows PC' : plat;
-      merged.default = {
-        deviceId: 'default',
-        name: `${label} (Laptop)`,
-        platform: plat,
-        cwd: legacy.cwd || null,
-        online: Boolean(legacy.online),
-        lastSeen: legacy.lastSeen
-      };
-    }
-    state.remoteDevices = merged;
+    const devices = await rtdb(`/remote/${key}/devices`).catch(() => null);
+    if (devices) state.remoteClientId = await olcAuth.remoteKey().then((k) => k.clientId).catch(() => null);
+    state.remoteDevices = (devices && typeof devices === 'object') ? devices : {};
+    for (const dev of Object.values(state.remoteDevices)) if (isPaired(dev)) delete state.pairing[dev.deviceId];
     updateRemoteUI();
   }
 
@@ -1585,7 +1570,7 @@
     const rawModelId = document.getElementById('wsModelSelect').value;
     const tier = isUnlimitedUser(state.user) ? 'max' : (state.user?.tier || 'free');
     const modelId = tier === 'free'
-      ? (/^olc-(webllm|local)/.test(rawModelId) ? rawModelId : 'olc-auto')
+      ? 'olc-auto'
       : (tier === 'pro' && (rawModelId === 'olc-ultra-high' || rawModelId === 'olc-codex-high')
         ? (rawModelId === 'olc-ultra-high' ? 'olc-ultra-standard' : 'olc-codex-standard')
         : rawModelId);
@@ -1601,14 +1586,13 @@
     try {
       await checkWebUsageLimit();
       let res;
-      if (state.bridgeOnline && !/^olc-(webllm|local)/.test(modelId)) {
+      if (state.bridgeOnline) {
         try {
           const r = await fetch(`${state.bridgeUrl}/api/chat`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await olcAuth.token()}` },
             body: JSON.stringify({
               source: 'web',
-              userEmail: state.user?.email || null,
               modelId,
               mode: state.mode,
               executeActions: false,
@@ -1738,15 +1722,18 @@
 
     const memList = document.getElementById('memoryList');
     memList.innerHTML = state.memoryNotes.length
-      ? state.memoryNotes.map((n) => `<li>${n}</li>`).join('')
+      ? state.memoryNotes.map((n) => `<li>${esc(n)}</li>`).join('')
       : '<li class="muted-text">No learned notes yet — chat with OLC to train context.</li>';
 
     const gDisp = document.getElementById('linkedGoogleEmailDisplay');
     const gPill = document.getElementById('linkedGooglePill');
     const gUnlink = document.getElementById('unlinkGoogleBtn');
-    if (gDisp) gDisp.textContent = state.user.linkedGoogleEmail || 'No Google account linked';
-    if (gPill) gPill.textContent = state.user.linkedGoogleEmail ? 'LINKED' : 'NOT LINKED';
-    if (gUnlink) gUnlink.classList.toggle('hidden', !state.user.linkedGoogleEmail);
+    const me = await olcAuth.me().catch(() => null);
+    if (gDisp) gDisp.textContent = me?.google || 'No Google account linked';
+    if (gPill) gPill.textContent = me?.google ? 'LINKED' : 'NOT LINKED';
+    // Google may be the only way in, so it can go only when there is a password.
+    if (gUnlink) gUnlink.classList.toggle('hidden', !me?.google || !me.hasPassword);
+    document.getElementById('linkGoogleBtn')?.classList.toggle('hidden', Boolean(me?.google));
   }
 
   function updateGateAndShell() {
@@ -1776,6 +1763,8 @@
     wsSubBox.textContent = `${state.user.email} · ${tierLabel}`;
     syncWebModelAccess();
     start25MinReminder();
+    // Until the sign-in is confirmed, the saved account may not be the signed-in one.
+    if (!state.uid) return;
     startRemotePolling();
     applyRouteFromHash();
   }
@@ -1816,16 +1805,16 @@
         const tierLabel = isUnlimitedUser(u) ? 'INFINITY' : String(u.tier || 'free').toUpperCase();
         return `
           <tr>
-            <td>${u.email}</td>
-            <td>${u.role || 'user'}</td>
-            <td><strong>${tierLabel}</strong></td>
-            <td>${isUnlimitedUser(u) ? `${usedToday} / ∞` : usedToday}</td>
+            <td>${esc(u.email)}</td>
+            <td>${esc(u.role || 'user')}</td>
+            <td><strong>${esc(tierLabel)}</strong></td>
+            <td>${isUnlimitedUser(u) ? `${esc(usedToday)} / ∞` : esc(usedToday)}</td>
             <td style="display:flex;gap:4px;flex-wrap:wrap;">
-              <button class="btn-ghost" data-quick-user="${u.email}" data-quick-tier="pro">Pro</button>
-              <button class="btn-ghost" data-quick-user="${u.email}" data-quick-tier="max">Max</button>
-              <button class="btn-ghost" data-quick-user="${u.email}" data-quick-tier="infinity">∞</button>
-              ${u.email !== ADMIN_EMAIL ? `<button class="btn-ghost" data-revoke-user="${u.email}" style="color:#f87171;">Remove Sub</button>` : ''}
-              <button class="btn-ghost" data-view-chats="${u.email}">View Chats</button>
+              <button class="btn-ghost" data-quick-user="${esc(u.email)}" data-quick-tier="pro">Pro</button>
+              <button class="btn-ghost" data-quick-user="${esc(u.email)}" data-quick-tier="max">Max</button>
+              <button class="btn-ghost" data-quick-user="${esc(u.email)}" data-quick-tier="infinity">∞</button>
+              ${u.email !== ADMIN_EMAIL ? `<button class="btn-ghost" data-revoke-user="${esc(u.email)}" style="color:#f87171;">Remove Sub</button>` : ''}
+              <button class="btn-ghost" data-view-chats="${esc(u.email)}">View Chats</button>
             </td>
           </tr>
         `;
@@ -1938,10 +1927,10 @@
       const sites = Object.values(remoteSites || {}).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       sitesBody.innerHTML = sites.length ? sites.map((s) => `
         <tr>
-          <td><a href="https://olcai.web.app/${s.slug}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">olcai.web.app/${s.slug}</a></td>
-          <td>${s.ownerEmail || '—'}</td>
+          <td><a href="https://olcai.web.app/${esc(s.slug)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">olcai.web.app/${esc(s.slug)}</a></td>
+          <td>${esc(s.owner || '—')}</td>
           <td>${s.updatedAt ? new Date(s.updatedAt).toLocaleString() : '—'}</td>
-          <td><button class="btn-ghost" data-del-site="${s.slug}">Delete</button></td>
+          <td><button class="btn-ghost" data-del-site="${esc(s.slug)}">Delete</button></td>
         </tr>
       `).join('') : '<tr><td colspan="4" class="muted-text">No published sites yet.</td></tr>';
 
@@ -2011,10 +2000,10 @@
       return;
     }
     const ghFiles = {
-      mac: 'OLC.Desktop-1.0.0-arm64.dmg',
-      win: 'OLC.Desktop.Setup.1.0.0.exe',
-      linux: 'OLC.Desktop-1.0.0-arm64.AppImage',
-      android: 'OLC-Phone-1.0.0.apk'
+      mac: 'OLC.Desktop-1.1.0-arm64.dmg',
+      win: 'OLC.Desktop.Setup.1.1.0.exe',
+      linux: 'OLC.Desktop-1.1.0.AppImage',
+      android: 'OLC-Phone-1.0.1.apk'
     };
     const targetFile = ghFiles[platform];
     if (targetFile) {
@@ -2067,53 +2056,43 @@
     other.removeItem('olc_is_admin');
     store.setItem('olc_user', JSON.stringify(state.user));
     store.setItem('olc_is_admin', state.isAdmin ? '1' : '0');
-    if (state.isAdmin) sessionStorage.setItem('olc_admin_pass', state.adminPassSession);
   }
 
-  async function loginWithLinkedGoogleEmail(googleEmail, displayName = '') {
-    const clean = String(googleEmail || '').trim().toLowerCase();
-    if (!clean || !clean.includes('@')) throw new Error('Enter a valid Google email.');
-
-    const link = await rtdb(`/google_links/${encodeEmailKey(clean)}`).catch(() => null);
-    const targetEmail = link?.primaryEmail || clean;
-    const targetKey = encodeEmailKey(targetEmail);
-    let existing = await rtdb(`/users/${targetKey}`).catch(() => null);
-
-    if (!existing) {
-      // Auto-create account with Google OAuth — no password required
-      const isAdmin = clean === ADMIN_EMAIL;
-      existing = {
-        email: clean,
-        name: String(displayName || '').trim() || clean.split('@')[0],
-        role: isAdmin ? 'admin' : 'user',
-        tier: isAdmin ? 'infinity' : 'free',
-        unlimited: isAdmin,
-        isLifetime: isAdmin,
-        expiresAt: null,
-        authProvider: 'google',
-        linkedGoogleEmail: clean,
+  // Fills state from the Firebase sign-in. Returns false when nobody is signed in.
+  async function openSession(remember = true) {
+    const me = await olcAuth.me();
+    if (!me) return false;
+    if (!me.verified) {
+      await olcAuth.sendVerification().catch(() => {});
+      await olcAuth.signOut();
+      throw new Error(`Confirm your email first. We sent a link to ${me.email}. Open it, then sign in here.`);
+    }
+    const path = `/users/${encodeEmailKey(me.email)}`;
+    let rec = await rtdb(path);
+    if (!rec) {
+      rec = {
+        email: me.email,
+        name: me.name || me.email.split('@')[0],
+        role: 'user',
+        tier: 'free',
+        unlimited: false,
+        credits: 100,
+        isLifetime: false,
         createdAt: Date.now(),
         updatedAt: Date.now()
       };
-      await rtdb(`/users/${targetKey}`, 'PUT', existing);
-      await rtdb(`/google_links/${encodeEmailKey(clean)}`, 'PUT', {
-        primaryEmail: clean,
-        googleEmail: clean,
-        linkedAt: Date.now()
-      });
-    } else if (!link?.primaryEmail) {
-      await rtdb(`/google_links/${encodeEmailKey(clean)}`, 'PUT', {
-        primaryEmail: existing.email,
-        googleEmail: clean,
-        linkedAt: Date.now()
-      }).catch(() => {});
+      await rtdb(path, 'PUT', rec);
     }
+    delete rec.passwordHash;
+    rec.email = me.email;
+    state.user = rec;
+    state.uid = me.uid;
+    state.isAdmin = me.admin;
+    persistUserSession(remember);
+    return true;
+  }
 
-    state.user = { ...existing };
-    delete state.user.passwordHash;
-    state.isAdmin = existing.email === ADMIN_EMAIL || existing.role === 'admin';
-    persistUserSession(true);
-
+  async function showSignedIn() {
     if (new URLSearchParams(window.location.search).get('desktop_auth') === '1') {
       // OLC Desktop signs in with the one-time code from the Account page.
       history.replaceState(null, '', '/');
@@ -2129,90 +2108,56 @@
     await processPendingRedeem();
   }
 
-  async function getFirebaseAuthKit() {
-    const [{ initializeApp, getApps }, authMod] = await Promise.all([
-      import('https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js'),
-      import('https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js')
-    ]);
-    const app = getApps().length ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
-    return { auth: authMod.getAuth(app), authMod };
+  function clearSession() {
+    state.user = null;
+    state.uid = null;
+    state.isAdmin = false;
+    state.chats = [];
+    state.activeChatId = null;
+    state.memoryNotes = [];
+    state.remoteDevices = {};
+    state.remoteClientId = null;
+    state.pairing = {};
+    olcAuth.forgetRemoteKey();
+    [localStorage, sessionStorage].forEach((s) => ['olc_user', 'olc_is_admin', 'olc_admin_pass'].forEach((k) => s.removeItem(k)));
+    updateGateAndShell();
   }
 
-  async function saveLinkedGoogleToAccount(googleEmail) {
-    const clean = String(googleEmail || '').trim().toLowerCase();
-    if (!clean || !state.user?.email) return;
-    if (state.user.linkedGoogleEmail) {
-      await rtdb(`/google_links/${encodeEmailKey(state.user.linkedGoogleEmail)}`, 'DELETE').catch(() => {});
-    }
-    state.user.linkedGoogleEmail = clean;
-    state.user.updatedAt = Date.now();
-    await rtdb(`/users/${encodeEmailKey(state.user.email)}`, 'PATCH', { linkedGoogleEmail: clean, updatedAt: Date.now() });
-    await rtdb(`/google_links/${encodeEmailKey(clean)}`, 'PUT', {
-      primaryEmail: state.user.email,
-      googleEmail: clean,
-      linkedAt: Date.now()
-    });
-    persistUserSession(true);
-    refreshAccountView();
-  }
-
-  async function runGoogleOAuthFlow(intent = 'login') {
-    const { auth, authMod } = await getFirebaseAuthKit();
-    const provider = new authMod.GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    sessionStorage.setItem('olc_oauth_intent', intent);
-
+  // The saved copy only fills the screen while the real sign-in is checked.
+  async function restoreSession() {
+    sessionStorage.removeItem('olc_admin_pass');
+    const fb = document.getElementById('gateFeedback');
     try {
-      const cred = await authMod.signInWithPopup(auth, provider);
-      sessionStorage.removeItem('olc_oauth_intent');
-      return String(cred.user?.email || '').trim().toLowerCase();
-    } catch (err) {
-      const code = err?.code || '';
-      if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
-        await authMod.signInWithRedirect(auth, provider);
-        return null;
+      const cameFromGoogle = await olcAuth.redirectResult();
+      const hadUser = Boolean(state.user);
+      const me = await olcAuth.me();
+      if (hadUser && me && !cameFromGoogle && me.email !== String(state.user.email).toLowerCase()) {
+        // Left over from a different account: ask instead of silently switching.
+        const saved = state.user.email;
+        clearSession();
+        await olcAuth.signOut();
+        throw new Error(`This browser was signed in to two accounts (${saved} and ${me.email}). Sign in to the one you want.`);
       }
-      throw err;
-    }
-  }
-
-  async function handleGoogleRedirectIfAny() {
-    try {
-      const { auth, authMod } = await getFirebaseAuthKit();
-      const res = await authMod.getRedirectResult(auth);
-      if (!res?.user?.email) return;
-      const googleEmail = String(res.user.email).trim().toLowerCase();
-      const intent = sessionStorage.getItem('olc_oauth_intent') || 'login';
-      sessionStorage.removeItem('olc_oauth_intent');
-      if (intent === 'link' && state.user) {
-        await saveLinkedGoogleToAccount(googleEmail);
-        const fb = document.getElementById('linkGoogleFeedback');
-        if (fb) { fb.textContent = `Linked ${googleEmail} via Google OAuth!`; fb.className = 'feedback-line ok'; }
-        switchTab('account');
-      } else {
-        await loginWithLinkedGoogleEmail(googleEmail);
+      if (await openSession(!sessionStorage.getItem('olc_user'))) {
+        if (cameFromGoogle || !hadUser) return await showSignedIn();
+        updateGateAndShell();
+        await loadUserChatsAndMemory();
+        await processPendingRedeem();
+      } else if (hadUser) {
+        clearSession();
+        fb.textContent = 'Please sign in again. If your old password does not work, use Forgot password.';
+        fb.className = 'feedback-line';
       }
     } catch (err) {
-      const fb = document.getElementById('gateFeedback');
-      if (fb && err?.message) {
-        fb.textContent = formatGoogleOAuthError(err);
-        fb.className = 'feedback-line err';
-      }
+      // undefined: the sign-in service did not load, so keep the saved copy on screen.
+      const me = await olcAuth.me().catch(() => undefined);
+      if (me && state.user && me.email === String(state.user.email).toLowerCase()) {
+        state.uid = me.uid;
+        updateGateAndShell();
+      } else if (me !== undefined) clearSession();
+      fb.textContent = olcAuth.errorText(err);
+      fb.className = 'feedback-line err';
     }
-  }
-
-  function formatGoogleOAuthError(err) {
-    const code = err?.code || '';
-    if (code === 'auth/operation-not-allowed') {
-      return 'Google OAuth is disabled in Firebase Console. Enable Google in Authentication -> Sign-in method (project olc-ai-desktop).';
-    }
-    if (code === 'auth/unauthorized-domain') {
-      return 'Add this domain to Firebase Console -> Authentication -> Settings -> Authorized domains.';
-    }
-    if (code === 'auth/popup-closed-by-user') {
-      return 'Google OAuth window was closed.';
-    }
-    return err?.message || 'Google OAuth failed.';
   }
 
   async function authenticateWithGoogle() {
@@ -2223,11 +2168,12 @@
         btn.disabled = true;
         btn.classList.add('is-verifying');
       }
-      if (fb) { fb.textContent = 'Opening Google OAuth...'; fb.className = 'feedback-line'; }
-      const googleEmail = await runGoogleOAuthFlow('login');
-      if (googleEmail) await loginWithLinkedGoogleEmail(googleEmail);
+      if (fb) { fb.textContent = 'Opening Google…'; fb.className = 'feedback-line'; }
+      if (!(await olcAuth.google())) return;
+      await openSession();
+      await showSignedIn();
     } catch (err) {
-      if (fb) { fb.textContent = formatGoogleOAuthError(err); fb.className = 'feedback-line err'; }
+      if (fb) { fb.textContent = olcAuth.errorText(err); fb.className = 'feedback-line err'; }
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -2251,8 +2197,8 @@
       fb.className = 'feedback-line err';
       return;
     }
-    if (!password || password.length < 4) {
-      fb.textContent = 'Password must be at least 4 characters.';
+    if (!password || (action === 'register' && password.length < 6)) {
+      fb.textContent = 'Password must be at least 6 characters.';
       fb.className = 'feedback-line err';
       return;
     }
@@ -2269,80 +2215,13 @@
     fb.textContent = '';
 
     try {
-      const passHash = await sha256(password);
-      const key = encodeEmailKey(email);
-      let existing = await rtdb(`/users/${key}`).catch(() => null);
-
-      if (email === ADMIN_EMAIL) {
-        const expected = existing?.passwordHash || DEFAULT_ADMIN_PASS_SHA256;
-        if (passHash !== expected) {
-          fb.textContent = 'Invalid admin password.';
-          fb.className = 'feedback-line err';
-          return;
-        }
-        const adminRec = {
-          email: ADMIN_EMAIL,
-          name: 'Root Admin',
-          role: 'admin',
-          tier: 'infinity',
-          unlimited: true,
-          passwordHash: expected,
-          isLifetime: true,
-          expiresAt: null,
-          updatedAt: Date.now()
-        };
-        await rtdb(`/users/${key}`, 'PUT', adminRec).catch(() => {});
-        state.user = { ...adminRec };
-        delete state.user.passwordHash;
-        state.isAdmin = true;
-        state.adminPassSession = password;
-      } else if (action === 'register') {
-        if (existing) {
-          fb.textContent = 'Account already exists. Switch to Sign In.';
-          fb.className = 'feedback-line err';
-          return;
-        }
-        const userRec = {
-          email,
-          name: nameVal || email.split('@')[0],
-          role: 'user',
-          tier: 'free',
-          unlimited: false,
-          passwordHash: passHash,
-          isLifetime: false,
-          expiresAt: null,
-          createdAt: Date.now(),
-          updatedAt: Date.now()
-        };
-        await rtdb(`/users/${key}`, 'PUT', userRec);
-        state.user = { ...userRec };
-        delete state.user.passwordHash;
-        state.isAdmin = false;
-      } else {
-        if (!existing) {
-          fb.textContent = 'No account found with this email. Switch to Create Account.';
-          fb.className = 'feedback-line err';
-          return;
-        }
-        if (existing.passwordHash && existing.passwordHash !== passHash) {
-          fb.textContent = 'Incorrect password.';
-          fb.className = 'feedback-line err';
-          return;
-        }
-        if (!existing.passwordHash) {
-          existing.passwordHash = passHash;
-          await rtdb(`/users/${key}`, 'PUT', existing).catch(() => {});
-        }
-        state.user = { ...existing };
-        delete state.user.passwordHash;
-        state.isAdmin = false;
-      }
-
-      persistUserSession(remember);
-      updateGateAndShell();
-      switchTab('workspace');
-      await Promise.all([loadUserChatsAndMemory(), refreshAccountView()]);
-      await processPendingRedeem();
+      if (action === 'register') await olcAuth.signUp(email, password, nameVal);
+      else await olcAuth.signIn(email, password, remember);
+      await openSession(remember);
+      await showSignedIn();
+    } catch (err) {
+      fb.textContent = olcAuth.errorText(err);
+      fb.className = 'feedback-line err';
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
@@ -2370,10 +2249,18 @@
     document.getElementById('gatePassword')?.addEventListener('input', (e) => {
       updatePasswordStrength(e.target.value);
     });
-    document.getElementById('gateForgotBtn')?.addEventListener('click', () => {
+    document.getElementById('gateForgotBtn')?.addEventListener('click', async () => {
       const fb = document.getElementById('gateFeedback');
-      fb.textContent = 'Sign in and change your password in the Account tab, or contact admin.';
-      fb.className = 'feedback-line';
+      const email = document.getElementById('gateEmail').value.trim();
+      try {
+        if (!email.includes('@')) throw new Error('Type your email above first.');
+        await olcAuth.resetPassword(email).catch((err) => { if (err?.code !== 'auth/user-not-found') throw err; });
+        fb.textContent = 'If that account exists, we sent a link for setting a new password.';
+        fb.className = 'feedback-line ok';
+      } catch (err) {
+        fb.textContent = olcAuth.errorText(err);
+        fb.className = 'feedback-line err';
+      }
     });
 
     document.getElementById('wsRemoteDisconnectBtn')?.addEventListener('click', () => {
@@ -2563,12 +2450,12 @@
         if (status) { status.textContent = 'Enter a slug (min 2 chars).'; status.className = 'feedback-line err'; }
         return;
       }
-      await rtdb(`/sites/${slug}`, 'PUT', {
-        slug,
-        html: currentPreviewHtml,
-        ownerEmail: state.user?.email || 'anonymous',
-        updatedAt: Date.now()
-      });
+      try {
+        await rtdb(`/sites/${slug}`, 'PUT', { slug, html: currentPreviewHtml, owner: state.uid, updatedAt: Date.now() });
+      } catch (_) {
+        if (status) { status.textContent = 'Not published. The name may be taken, so try another one.'; status.className = 'feedback-line err'; }
+        return;
+      }
       if (status) {
         status.innerHTML = `Published! <a href="https://olcai.web.app/${slug}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">https://olcai.web.app/${slug}</a>`;
         status.className = 'feedback-line ok';
@@ -2580,15 +2467,12 @@
     document.querySelectorAll('.download-action').forEach((btn) => btn.addEventListener('click', () => triggerDownload(btn.dataset.platform)));
 
     document.getElementById('logoutBtn')?.addEventListener('click', () => {
-      state.user = null;
-      state.isAdmin = false;
-      state.adminPassSession = '';
-      state.chats = [];
-      state.memoryNotes = [];
-      localStorage.removeItem('olc_user');
-      localStorage.removeItem('olc_is_admin');
-      sessionStorage.removeItem('olc_admin_pass');
-      updateGateAndShell();
+      clearSession();
+      olcAuth.signOut().catch(() => {
+        const fb = document.getElementById('gateFeedback');
+        fb.textContent = 'Sign out did not finish. Reload the page and try again.';
+        fb.className = 'feedback-line err';
+      });
     });
 
     document.getElementById('reportSendBtn')?.addEventListener('click', sendReport);
@@ -2605,52 +2489,44 @@
       const curr = document.getElementById('currPassInput').value;
       const next = document.getElementById('newPassInput').value;
       const fb = document.getElementById('changePassFeedback');
-      if (!next || next.length < 4) {
-        fb.textContent = 'New password must be at least 4 characters.';
+      if (next.length < 6) {
+        fb.textContent = 'New password must be at least 6 characters.';
         fb.className = 'feedback-line err';
         return;
       }
-      const key = encodeEmailKey(state.user.email);
-      const rec = await rtdb(`/users/${key}`).catch(() => null);
-      if (rec?.passwordHash && rec.passwordHash !== (await sha256(curr))) {
-        fb.textContent = 'Current password is incorrect.';
+      try {
+        await olcAuth.changePassword(curr, next);
+      } catch (err) {
+        fb.textContent = err?.code === 'auth/invalid-credential' ? 'Current password is incorrect.' : olcAuth.errorText(err);
         fb.className = 'feedback-line err';
         return;
-      }
-      await rtdb(`/users/${key}`, 'PATCH', { passwordHash: await sha256(next), updatedAt: Date.now() });
-      if (state.isAdmin) {
-        state.adminPassSession = next;
-        sessionStorage.setItem('olc_admin_pass', next);
       }
       document.getElementById('currPassInput').value = '';
       document.getElementById('newPassInput').value = '';
-      fb.textContent = 'Password updated in database.';
+      fb.textContent = 'Password changed.';
       fb.className = 'feedback-line ok';
     });
 
     document.getElementById('linkGoogleBtn')?.addEventListener('click', async () => {
       const fb = document.getElementById('linkGoogleFeedback');
       try {
-        if (fb) { fb.textContent = 'Opening Google OAuth...'; fb.className = 'feedback-line'; }
-        const googleEmail = await runGoogleOAuthFlow('link');
-        if (googleEmail) {
-          await saveLinkedGoogleToAccount(googleEmail);
-          if (fb) { fb.textContent = `Linked ${googleEmail} via Google OAuth!`; fb.className = 'feedback-line ok'; }
-        }
+        if (fb) { fb.textContent = 'Opening Google…'; fb.className = 'feedback-line'; }
+        if (!(await olcAuth.google(true))) return;
+        if (fb) { fb.textContent = 'Google account linked.'; fb.className = 'feedback-line ok'; }
+        refreshAccountView();
       } catch (err) {
-        if (fb) { fb.textContent = formatGoogleOAuthError(err); fb.className = 'feedback-line err'; }
+        if (fb) { fb.textContent = olcAuth.errorText(err); fb.className = 'feedback-line err'; }
       }
     });
 
     document.getElementById('unlinkGoogleBtn')?.addEventListener('click', async () => {
       const fb = document.getElementById('linkGoogleFeedback');
-      if (state.user?.linkedGoogleEmail) {
-        await rtdb(`/google_links/${encodeEmailKey(state.user.linkedGoogleEmail)}`, 'DELETE').catch(() => {});
-        delete state.user.linkedGoogleEmail;
-        await rtdb(`/users/${encodeEmailKey(state.user.email)}`, 'PATCH', { linkedGoogleEmail: null, updatedAt: Date.now() });
-        persistUserSession(true);
+      try {
+        await olcAuth.unlinkGoogle();
+        if (fb) { fb.textContent = 'Google account unlinked.'; fb.className = 'feedback-line'; }
+      } catch (err) {
+        if (fb) { fb.textContent = olcAuth.errorText(err); fb.className = 'feedback-line err'; }
       }
-      if (fb) { fb.textContent = 'Google account unlinked.'; fb.className = 'feedback-line'; }
       refreshAccountView();
     });
 
@@ -2669,17 +2545,16 @@
       if (!listEl) return;
       const isAdmin = isUnlimitedUser(state.user);
       try {
-        const all = (await rtdb('/api_keys').catch(() => ({}))) || {};
+        const all = (await rtdb('/api_keys', 'GET', null, { by: 'ownerEmail', equals: state.user.email }).catch(() => null)) || {};
         const mine = Object.values(all)
-          .filter((k) => k && k.ownerEmail === state.user.email)
           .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         if (pill) pill.textContent = isAdmin ? `${mine.length} / ∞ KEYS` : `${mine.length} / 5 KEYS`;
         listEl.innerHTML = mine.length
           ? mine.map((k) => `
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;">
                 <div style="min-width:0;">
-                  <div style="font-weight:600;">${String(k.name || 'API Key').replace(/</g, '&lt;')} <small class="muted-text">(${k.model || 'all'})</small></div>
-                  <div style="font-family:monospace;color:var(--muted);font-size:11px;">${k.prefix || k.key?.slice(0, 16) + '...'} · Calls: ${k.usageCount || 0}</div>
+                  <div style="font-weight:600;">${String(k.name || 'API Key').replace(/</g, '&lt;')} <small class="muted-text">(${esc(k.model || 'all')})</small></div>
+                  <div style="font-family:monospace;color:var(--muted);font-size:11px;">${esc(k.prefix || k.key?.slice(0, 16) + '...')} · Calls: ${Number(k.usageCount) || 0}</div>
                 </div>
                 <div style="display:flex;gap:6px;flex-shrink:0;">
                   <button type="button" class="btn-ghost mini-btn copy-apikey-btn" data-key="${k.key}">Copy</button>
@@ -2709,31 +2584,13 @@
       const name = (document.getElementById('newApiKeyName')?.value || '').trim() || 'Website API Key';
       const model = document.getElementById('newApiKeyModel')?.value || 'all';
       const fb = document.getElementById('apiKeysFeedback');
-      const isAdmin = isUnlimitedUser(state.user);
-      const all = (await rtdb('/api_keys').catch(() => ({}))) || {};
-      const mine = Object.values(all).filter((k) => k && k.ownerEmail === state.user.email);
-      if (!isAdmin && mine.length >= 5) {
-        if (fb) { fb.textContent = 'Regular users can create up to 5 API keys. Delete one first.'; fb.className = 'feedback-line err'; }
-        return;
+      try {
+        const { apiKey } = await olcAuth.server(state.bridgeUrl, '/api/keys/create', { name, model });
+        document.getElementById('newApiKeyName').value = '';
+        if (fb) { fb.textContent = `Created key! Copy it now: ${apiKey.key}`; fb.className = 'feedback-line ok'; }
+      } catch (err) {
+        if (fb) { fb.textContent = err.message; fb.className = 'feedback-line err'; }
       }
-      const keyId = 'key_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
-      const randHex = Array.from(crypto.getRandomValues(new Uint8Array(20))).map((b) => b.toString(16).padStart(2, '0')).join('');
-      const secret = 'olc_live_' + randHex;
-      const rec = {
-        id: keyId,
-        key: secret,
-        prefix: secret.slice(0, 16) + '...',
-        name,
-        model,
-        ownerEmail: state.user.email,
-        isAdminKey: isAdmin,
-        usageCount: 0,
-        createdAt: Date.now(),
-        lastUsedAt: null
-      };
-      await rtdb(`/api_keys/${keyId}`, 'PUT', rec);
-      document.getElementById('newApiKeyName').value = '';
-      if (fb) { fb.textContent = `Created key! Copy it now: ${secret}`; fb.className = 'feedback-line ok'; }
       refreshApiKeys();
     });
 
@@ -2875,47 +2732,18 @@
         fb.className = 'feedback-line err';
         return;
       }
-      const rec = await rtdb(`/codes/${code}`).catch(() => null);
-      if (!rec) {
-        fb.textContent = 'Code not found. Purchase codes on bytestore.web.app.';
+      try {
+        await olcAuth.server(state.bridgeUrl, '/api/codes/redeem', { code });
+        const before = state.user;
+        await openSession();
+        fb.textContent = state.user.tier !== before.tier
+          ? `Activated ${state.user.tier.toUpperCase()} subscription. Credits: ${state.user.credits ?? 100}.`
+          : `Code activated. Credits: ${isUnlimitedUser(state.user) ? 'unlimited' : state.user.credits ?? 100}.`;
+      } catch (err) {
+        fb.textContent = err.message;
         fb.className = 'feedback-line err';
         return;
       }
-      if (rec.status === 'redeemed') {
-        fb.textContent = 'This code was already redeemed.';
-        fb.className = 'feedback-line err';
-        return;
-      }
-
-      const isAdmin = isUnlimitedUser(state.user);
-      if (rec.type === 'credits' || Number(rec.creditsAmount) > 0) {
-        const addAmt = Math.max(1, Math.round(Number(rec.creditsAmount || 0)));
-        if (!isAdmin) {
-          state.user.credits = Math.max(0, Number(state.user.credits ?? 100)) + addAmt;
-        }
-        fb.textContent = isAdmin ? 'Admin already has unlimited credits!' : `Added +${addAmt} credits! Balance: ${state.user.credits}`;
-      } else {
-        state.user.tier = isAdmin ? 'infinity' : rec.tier;
-        state.user.unlimited = state.user.tier === 'infinity';
-        state.user.isLifetime = state.user.unlimited || rec.durationDays === null;
-        state.user.expiresAt = state.user.isLifetime ? null : Date.now() + rec.durationDays * 86400000;
-        const bonus = state.user.tier === 'max' ? 5000 : (state.user.tier === 'pro' ? 1000 : 0);
-        if (!isAdmin && bonus > 0) {
-          state.user.credits = Math.max(0, Number(state.user.credits ?? 100)) + bonus;
-        }
-        fb.textContent = `Activated ${state.user.tier.toUpperCase()} subscription${bonus ? ` (+${bonus} credits)` : ''}!`;
-      }
-      state.user.redeemedCode = code;
-      state.user.updatedAt = Date.now();
-
-      await rtdb(`/users/${encodeEmailKey(state.user.email)}`, 'PATCH', state.user);
-      await rtdb(`/codes/${code}`, 'PATCH', {
-        status: 'redeemed',
-        redeemedBy: state.user.email,
-        redeemedAt: Date.now()
-      });
-
-      localStorage.setItem('olc_user', JSON.stringify(state.user));
       fb.className = 'feedback-line ok';
       updateGateAndShell();
       refreshAccountView();
@@ -2964,13 +2792,7 @@
       const btn = document.getElementById('genDesktopCodeBtn');
       if (btn) btn.disabled = true;
       try {
-        let code = '';
-        for (let i = 0; i < 12; i++) code += Math.floor(Math.random() * 10);
-        await rtdb(`/desktop_login_codes/${code}`, 'PUT', {
-          email: state.user.email,
-          createdAt: Date.now(),
-          expiresAt: Date.now() + 10 * 60 * 1000
-        });
+        const { code } = await olcAuth.server(state.bridgeUrl, '/api/auth/desktop-code');
         if (box) box.value = code.replace(/(\d{4})(\d{4})(\d{4})/, '$1-$2-$3');
         if (fb) {
           fb.textContent = 'Valid for 10 minutes (one-time use) in OLC Desktop.';
@@ -3041,6 +2863,10 @@
     document.getElementById('sharedContinueBtn')?.addEventListener('click', async () => {
       const data = state.activeSharedChat;
       if (!data) return;
+      if (state.user && !state.uid) {
+        history.replaceState(null, '', '#chat');
+        await restoreSession();
+      }
       if (!state.user) {
         sessionStorage.setItem('olc_pending_fork', JSON.stringify(data));
         history.replaceState(null, '', '#chat');
@@ -3068,6 +2894,7 @@
       history.replaceState(null, '', '#chat');
       document.getElementById('sharedChatView')?.classList.add('hidden');
       updateGateAndShell();
+      if (!state.uid) restoreSession();
     });
     window.addEventListener('hashchange', applyRouteFromHash);
 
@@ -3075,10 +2902,11 @@
       const chat = getActiveChat();
       if (!chat || !chat.messages?.length) return;
       const btn = document.getElementById('webShareChatBtn');
-      const shareId = 'sh_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+      const shareId = 'sh_' + crypto.randomUUID().replace(/-/g, '');
       try {
         await rtdb(`/shared_chats/${shareId}`, 'PUT', {
           id: shareId,
+          owner: state.uid,
           title: chat.title || 'Shared OLC Chat',
           messages: chat.messages.slice(-60).map((m) => ({
             role: m.role,
@@ -3135,9 +2963,14 @@
       try {
         const site = await rtdb(`/sites/${slug}`);
         if (site && site.html) {
-          document.open();
-          document.write(site.html);
-          document.close();
+          // Published pages are other people's code, so they run apart from this site and its sign-in.
+          const frame = document.createElement('iframe');
+          frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals');
+          frame.title = slug;
+          frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:#fff;';
+          frame.srcdoc = site.html;
+          document.title = slug;
+          document.body.replaceChildren(frame);
           return;
         }
       } catch (_) {}
@@ -3156,12 +2989,13 @@
     });
     updateGateAndShell();
     checkDatabaseAndBridge();
+    olcAuth.onChange((uid) => {
+      if (!state.uid || uid === state.uid) return;
+      clearSession();
+      if (uid) location.reload();
+    }).catch(() => {});
     if (await openSharedChatIfPresent()) return;
-    await handleGoogleRedirectIfAny();
-    if (state.user) {
-      await loadUserChatsAndMemory();
-      await processPendingRedeem();
-    }
+    await restoreSession();
     // Surprise Feature: Spotlight Command Palette (Cmd/Ctrl + K)
     const cmdOverlay = document.createElement('div');
     cmdOverlay.id = 'webCommandPalette';
@@ -3213,33 +3047,3 @@
 
   bootApp();
 })();
-
-// ===== OLC WEB (FREE WEBLLM) & OLC LOCAL GUARD =====
-window.olcRunWebLLM = async function olcRunWebLLM(messages, onProgress) {
-  if (!navigator.gpu) {
-    throw new Error('WebGPU is not supported in this browser. Use Chrome/Edge/Safari 18+ for OLC Web (Free · WebLLM).');
-  }
-  if (!window.__olcWebLlmEngine) {
-    const webllm = await import('https://esm.run/@mlc-ai/web-llm');
-    const modelId = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
-    window.__olcWebLlmEngine = await webllm.CreateMLCEngine(modelId, {
-      initProgressCallback: (report) => {
-        if (typeof onProgress === 'function' && report?.text) {
-          onProgress(report.text);
-        }
-      }
-    });
-  }
-  const reply = await window.__olcWebLlmEngine.chat.completions.create({
-    messages: (messages || []).map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: String(m.content || '')
-    })),
-    max_tokens: 1024,
-    temperature: 0.5
-  });
-  return {
-    text: reply?.choices?.[0]?.message?.content || '',
-    modelDisplay: 'OLC Web (Free · WebLLM)'
-  };
-};

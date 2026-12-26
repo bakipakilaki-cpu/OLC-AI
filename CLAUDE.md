@@ -52,7 +52,7 @@ Model names go stale. When a tier fails, call the provider directly before editi
 
 ## Security rules
 
-- `/api/screen|fs|os|ollama|gmail|keys|chats|memory|usage` answer only with the `X-OLC-Local` token, which `desktop/main.js` creates on each launch. Never open one of them to the public server, and never run actions for a request without the token.
+- `/api/screen|fs|os|gmail|keys|chats|memory|usage` answer only with the `X-OLC-Local` token, which `desktop/main.js` creates on each launch. Never open one of them to the public server, and never run actions for a request without the token.
 - The server listens on `127.0.0.1`. Only Tailscale Funnel exposes it.
 - Never print, log or commit keys. `.env` is ignored by git; `.env.example` holds names only.
 - Gmail credentials stay on the computer, never in RTDB.

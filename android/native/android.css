@@ -1,0 +1,70 @@
+/* Android layer: loaded last, only inside the Android app. Matches design-slike/5-telefon.png. */
+:root { --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); }
+html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+body { font-family: Roboto, sans-serif; }
+button, .nav-btn, .gpt-sidebar { -webkit-user-select: none; user-select: none; }
+.android-off { display: none !important; }
+
+.topbar, .gpt-desktop-callout, .site-footer { display: none !important; }
+.gpt-main { min-width: 0; min-height: 0; }
+.chatgpt-web-shell { height: 100dvh !important; min-height: 0 !important; }
+
+/* Header: menu, centred title, new chat */
+.gpt-topbar { display: grid !important; grid-template-columns: 48px minmax(0, 1fr) 48px; align-items: center; padding: calc(var(--sat) + 8px) 8px 8px !important; background: var(--sidebar); border-bottom: 1px solid var(--border) !important; }
+.gpt-topbar-left { display: contents; }
+.chat-heading { text-align: center; font-size: 18px; }
+.android-bar-btn, .gpt-topbar .gpt-menu-btn { display: inline-flex !important; align-items: center; justify-content: center; width: 48px; height: 48px; background: transparent; border: 0; color: var(--text); border-radius: 12px; padding: 0; }
+.android-bar-btn:active, .gpt-topbar .gpt-menu-btn:active { background: var(--surface-2); }
+.android-page-bar { position: sticky; top: 0; z-index: 30; display: grid; grid-template-columns: 48px minmax(0, 1fr) 48px; align-items: center; padding: calc(var(--sat) + 8px) 8px 8px; background: var(--sidebar); border-bottom: 1px solid var(--border); }
+.android-page-bar h1 { margin: 0; text-align: center; font-size: 18px; font-weight: 700; }
+#view-account.active, #view-remote.active { height: 100dvh; overflow-y: auto; padding-bottom: var(--sab); }
+.remote-tab-head h2 { display: none; }
+
+/* Drawer */
+.gpt-sidebar { padding: calc(var(--sat) + 12px) 12px calc(var(--sab) + 12px) !important; overflow: hidden; display: flex; flex-direction: column; }
+.gpt-sidebar .gpt-recents-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.gpt-sidebar .gpt-recents { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
+.gpt-sidebar:not(.open) { box-shadow: none !important; }
+.gpt-sidebar-backdrop.visible { backdrop-filter: none; }
+#webExportMdBtn { display: flex !important; }
+.gpt-recent-btn { min-height: 48px; font-size: 15px; }
+.gpt-recent-delete, .gpt-recent-pin { opacity: 1 !important; min-width: 40px; min-height: 48px; }
+.gpt-new-btn, .gpt-drawer-close { min-height: 48px; }
+.gpt-drawer-close { width: 48px; }
+#webChatSearch { min-height: 44px; font-size: 15px !important; }
+.android-nav { display: grid; gap: 2px; border-top: 1px solid var(--border); padding-top: 8px; }
+.android-nav button, .android-nav label { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 48px; padding: 0 10px; background: transparent; border: 0; border-radius: var(--r-s); color: var(--text); font-size: 15px; text-align: left; }
+.android-nav button:active { background: var(--surface-2); }
+.android-nav select { width: auto !important; min-width: 116px; height: 40px; background: var(--surface-2); }
+
+/* Composer and touch targets */
+.gpt-composer-dock { padding: 12px 16px calc(var(--sab) + 18px); }
+html.ime-open .gpt-composer-dock { padding-bottom: 14px; }
+.circle-plus-btn, #webSearchToggleBtn, .voice-launch-btn, .gpt-send-btn { width: 46px !important; height: 46px !important; }
+.composer-model-select { height: 46px; font-size: 14px; }
+.copy-msg-btn { min-height: 40px; }
+.gpt-text, .gpt-user-bubble { -webkit-user-select: text; user-select: text; }
+.auth-gate.has-art { min-height: 100dvh; overflow-y: auto; align-content: start; grid-template-rows: auto auto; }
+.auth-gate.has-art .auth-art { padding: calc(var(--sat) + 20px) 20px 20px; }
+.auth-gate.has-art .auth-card { padding-bottom: calc(var(--sab) + 28px); }
+.auth-gate.has-art .auth-card { place-self: start center; }
+input, textarea, select { font-size: 16px; }
+.section { padding: 18px 16px 24px; }
+.grid-2 { grid-template-columns: minmax(0, 1fr) !important; }
+.redeem-row, .remote-explorer-btns { flex-wrap: wrap; }
+.olc-voice-backdrop { padding: calc(var(--sat) + 12px) 12px calc(var(--sab) + 12px) !important; backdrop-filter: none !important; }
+.olc-voice-panel { max-height: 100%; overflow-y: auto; background: var(--surface) !important; }
+.olc-voice-orb .orb-core { background: var(--accent) !important; box-shadow: none !important; }
+.olc-voice-orb.listening .orb-core { background: var(--focus) !important; }
+.voice-chip, .voice-mic-btn, .voice-stop-btn, .olc-voice-close, .olc-voice-selectors select { min-height: 44px; }
+.voice-chip.active, .voice-mic-btn { background: var(--accent) !important; color: #fff !important; border-color: var(--accent) !important; }
+.olc-voice-close { width: 44px !important; }
+
+/* Conversation: avatar beside the name, answer across the full width */
+.gpt-thread { padding-left: 16px !important; padding-right: 16px !important; }
+.gpt-assistant-row { display: block !important; position: relative; }
+.gpt-assistant-col { width: 100%; }
+.gpt-avatar { position: absolute; left: 0; top: 6px; margin: 0; }
+.gpt-meta { min-height: 40px; padding-left: 38px; }
+.gpt-text, .gpt-user-bubble { font-size: 16px; line-height: 1.55; }
+::-webkit-scrollbar { width: 0; height: 0; }

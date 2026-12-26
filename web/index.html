@@ -56,7 +56,7 @@
         </label>
         <label>Password
           <div class="pass-input-wrap">
-            <input type="password" id="gatePassword" placeholder="Enter password (min 4 chars)" autocomplete="current-password" required />
+            <input type="password" id="gatePassword" placeholder="Password (at least 6 characters)" autocomplete="current-password" required />
             <button type="button" class="pass-eye-btn" id="gateTogglePass" aria-label="Show password">Show</button>
           </div>
         </label>
@@ -220,11 +220,6 @@
                     <option value="olc-ultra-high">OLC Ultra · High</option>
                     <option value="olc-codex-standard">OLC Codex · Standard</option>
                     <option value="olc-codex-high">OLC Codex · High</option>
-                    <option value="olc-local-low">OLC Local · Low</option>
-                    <option value="olc-local-fast">OLC Local · Fast</option>
-                    <option value="olc-local-standard">OLC Local · Standard</option>
-                    <option value="olc-local-high">OLC Local · High</option>
-                    <option value="olc-webllm">OLC Web (Free · WebLLM)</option>
                   </select>
                   <button class="voice-launch-btn" id="webVoiceBtn" title="Speak with OLC (5 Voices)">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -311,10 +306,6 @@
                 <option value="olc-ultra-high">OLC Ultra · High</option>
                 <option value="olc-codex-standard">OLC Codex · Standard</option>
                 <option value="olc-codex-high">OLC Codex · High</option>
-                <option value="olc-local-low">OLC Local · Low</option>
-                <option value="olc-local-fast">OLC Local · Fast</option>
-                <option value="olc-local-standard">OLC Local · Standard</option>
-                <option value="olc-local-high">OLC Local · High</option>
               </select>
             </div>
             <div id="rtChatFeed" class="rt-chat-feed"></div>
@@ -418,28 +409,28 @@
           <article class="card download-card" data-os="mac">
             <h3>macOS</h3>
             <p>Native <code>.dmg</code> installer. Shortcut: <code>Cmd + Shift + S</code></p>
-            <div class="dl-meta"><span>Apple Silicon &amp; Universal</span><span>v1.0.0</span></div>
+            <div class="dl-meta"><span>Apple Silicon</span><span>v1.1.0</span></div>
             <button class="btn-primary full-btn download-action" data-platform="mac">Download .dmg</button>
           </article>
 
           <article class="card download-card" data-os="win">
             <h3>Windows</h3>
             <p>Windows <code>.exe</code> installer &amp; portable. Shortcut: <code>Win + Shift + S</code></p>
-            <div class="dl-meta"><span>Windows 10 / 11 (x64 &amp; ARM64)</span><span>v1.0.0</span></div>
+            <div class="dl-meta"><span>Windows 10 / 11 (x64 &amp; ARM64)</span><span>v1.1.0</span></div>
             <button class="btn-primary full-btn download-action" data-platform="win">Download .exe</button>
           </article>
 
           <article class="card download-card" data-os="linux">
             <h3>Linux</h3>
-            <p>Universal <code>.AppImage</code> build. Shortcut: <code>Win + Shift + S</code></p>
-            <div class="dl-meta"><span>AppImage (chmod +x)</span><span>v1.0.0</span></div>
+            <p>64-bit <code>.AppImage</code> build. Shortcut: <code>Win + Shift + S</code></p>
+            <div class="dl-meta"><span>AppImage (chmod +x)</span><span>v1.1.0</span></div>
             <button class="btn-primary full-btn download-action" data-platform="linux">Download .AppImage</button>
           </article>
 
           <article class="card download-card" data-os="android">
             <h3>Android (OLC Phone)</h3>
             <p>Native Android <code>.apk</code> app for OLC Chat, Voice, Coding &amp; Remote Control.</p>
-            <div class="dl-meta"><span>OLC-Phone-1.0.0.apk</span><span>Android 10+</span></div>
+            <div class="dl-meta"><span>OLC-Phone-1.0.1.apk</span><span>Android 10+</span></div>
             <button class="btn-primary full-btn download-action" data-platform="android">Download OLC Phone (.apk)</button>
           </article>
 
@@ -640,13 +631,13 @@
 
           <div class="card">
             <h3>Change Password</h3>
-            <p class="muted-text">Update your password stored securely in the OLC database.</p>
+            <p class="muted-text">Accounts that sign in only with Google have no password here.</p>
             <div class="form-stack">
               <label>Current Password
                 <input type="password" id="currPassInput" placeholder="Current password" />
               </label>
               <label>New Password
-                <input type="password" id="newPassInput" placeholder="New password (min 4 chars)" />
+                <input type="password" id="newPassInput" placeholder="New password (at least 6 characters)" />
               </label>
               <button class="btn-primary" id="changePassBtn">Update Password</button>
               <div id="changePassFeedback" class="feedback-line"></div>
@@ -658,11 +649,11 @@
               <h3>Linked Google Account</h3>
               <span class="pill pill-std" id="linkedGooglePill">NOT LINKED</span>
             </div>
-            <p class="muted-text">Link your Google account via OAuth here first so you can use <strong>Continue with Google</strong> on the login screen.</p>
+            <p class="muted-text">Link a Google account to sign in with <strong>Continue with Google</strong>.</p>
             <div class="form-stack">
               <div class="mono-meta" id="linkedGoogleEmailDisplay">No Google account linked</div>
               <div class="btn-row">
-                <button class="btn-primary" id="linkGoogleBtn">Link with Google OAuth</button>
+                <button class="btn-primary" id="linkGoogleBtn">Link Google account</button>
                 <button class="btn-ghost hidden" id="unlinkGoogleBtn">Unlink</button>
               </div>
               <div id="linkGoogleFeedback" class="feedback-line"></div>
@@ -748,7 +739,6 @@
                 <select id="apiTestModelSelect" style="min-width:160px;">
                   <option value="olc-fast-standard">OLC Fast · Standard</option>
                   <option value="olc-codex-standard">OLC Codex · Standard</option>
-                  <option value="olc-local-standard">OLC Local · Standard</option>
                 </select>
                 <button type="button" class="btn-primary" id="testApiBtn" onclick="const k=document.getElementById('apiTestKeyInput')?.value?.trim()||'YOUR_API_KEY';const m=document.getElementById('apiTestModelSelect')?.value||'olc-fast-standard';navigator.clipboard?.writeText('curl -s -X POST https://popovici-hp-notebook.tail4bd92c.ts.net/v1/chat/completions -H \"Authorization: Bearer '+k+'\" -H \"Content-Type: application/json\" -d \'{\"model\":\"'+m+'\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}\'');this.textContent='Copied!';setTimeout(()=>this.textContent='Copy Test Command',1800);">Copy Test Command</button>
               </div>
@@ -1064,6 +1054,7 @@
   </div>
 
   <script src="/voice.js"></script>
+  <script src="/auth.js"></script>
   <script src="/app.js"></script>
   <script src="/enhancements.js"></script>
 </body>

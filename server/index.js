@@ -3,6 +3,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { AsyncLocalStorage } = require('async_hooks');
+const firebase = require('./firebase');
 const gmailHelper = require('./gmail-helper');
 const fileGenerator = require('./file-generator');
 
@@ -18,8 +20,6 @@ const WEB_DIR = fs.existsSync(path.join(ROOT_DIR, 'web'))
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const DATA_DIR = process.env.OLC_DATA_DIR || path.join(os.homedir(), '.olc-desktop');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
-
-const RTDB_BASE = 'https://olc-ai-desktop-default-rtdb.europe-west1.firebasedatabase.app/olc_ai';
 
 function loadEnv() {
   const candidates = [
@@ -61,7 +61,6 @@ loadEnv();
 const PORT = Number(process.env.PORT || 47820);
 const HOST = process.env.HOST || '127.0.0.1';
 const ADMIN_EMAIL = (process.env.OLC_ADMIN_EMAIL || 'bakipakilaki@gmail.com').toLowerCase();
-const DEFAULT_ADMIN_PASS_HASH = sha256Hex('700707');
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 // Set by desktop/main.js on every launch. Without it, no request can reach the
@@ -69,7 +68,16 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const LOCAL_TOKEN = process.env.OLC_LOCAL_TOKEN || '';
 const RELAY_URL = (process.env.OLC_API_URL || 'https://popovici-hp-notebook.tail4bd92c.ts.net').replace(/\/$/, '');
 const PROVIDER_KEYS = ['GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'MISTRAL_API_KEY', 'SAMBANOVA_API_KEY', 'NVIDIA_API_KEY', 'CLOUDFLARE_API_TOKEN'];
-const DESKTOP_ONLY = /^\/api\/(screen|fs|os|ollama|gmail|keys|chats|memory|usage)(\/|$)|^\/api\/auth\/(google-link|google-login)$|^\/api\/codes\/delete$/;
+const DESKTOP_ONLY = /^\/api\/(screen|fs|os|gmail|chats|memory|usage)(\/|$)|^\/api\/auth\/(login|session|logout|reset|change-password)$/;
+const LOGIN_REQUIRED = /^\/api\/(chat|relay|image|gmail|chats|memory|usage|keys|codes|credits|admin)(\/|$)|^\/api\/auth\/desktop-code$/;
+// Only the OLC server may change credits, codes and keys, so OLC Desktop passes these on to it.
+const SERVER_ONLY = /^\/api\/(keys|codes|credits|admin)(\/|$)|^\/api\/auth\/desktop-code$/;
+
+// The server's own database access. Inside OLC Desktop every call runs as the signed-in user.
+const IS_DESKTOP = Boolean(LOCAL_TOKEN);
+if (!IS_DESKTOP) firebase.loadServiceAccount(process.env.OLC_SERVICE_ACCOUNT || path.join(DATA_DIR, 'service-account.json'));
+const HAS_SERVER_ACCESS = !IS_DESKTOP && (firebase.hasServiceAccount() || firebase.usingEmulator);
+const requestUser = new AsyncLocalStorage();
 
 function isDesktopRequest(req) {
   const given = Buffer.from(String(req.headers['x-olc-local'] || ''));
@@ -88,23 +96,12 @@ function tooManyRequests(req, max = 40) {
   return h.n > max;
 }
 
-// The default password is in public source code, so only the desktop app on this
-// computer accepts it. Online, admin stays locked until the password is changed.
-function adminPassHash(record, desktop) {
-  const hash = record?.passwordHash || DEFAULT_ADMIN_PASS_HASH;
-  return !desktop && hash === DEFAULT_ADMIN_PASS_HASH ? null : hash;
-}
-
 const TIER_LIMITS = {
   free: { dailyMessages: 25, dailyCaptures: 5 },
   pro: { dailyMessages: 400, dailyCaptures: 150 },
   max: { dailyMessages: 2500, dailyCaptures: Infinity },
   infinity: { dailyMessages: Infinity, dailyCaptures: Infinity }
 };
-
-function sha256Hex(text) {
-  return crypto.createHash('sha256').update(String(text || '')).digest('hex');
-}
 
 function encodeEmailKey(email) {
   return String(email || '').trim().toLowerCase().replace(/\./g, ',').replace(/[#$\[\]/]/g, '_');
@@ -117,18 +114,24 @@ function isAdminUser(email, userObj) {
 
 async function rtdbRequest(subPath, method = 'GET', body = null) {
   try {
-    const opts = {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(6500)
-    };
-    if (body !== null) opts.body = JSON.stringify(body);
-    const resp = await fetch(`${RTDB_BASE}${subPath}.json`, opts);
-    if (!resp.ok) return null;
-    return await resp.json();
+    const auth = HAS_SERVER_ACCESS ? { server: true } : { idToken: requestUser.getStore()?.idToken };
+    return await firebase.dbRequest(subPath, method, body, auth);
   } catch (_) {
     return null;
   }
+}
+
+async function forwardToServer(pathname, body, idToken) {
+  const r = await fetch(`${RELAY_URL}${pathname}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) },
+    body: JSON.stringify(body || {}),
+    signal: AbortSignal.timeout(15000)
+  }).catch(() => null);
+  const data = r ? await r.json().catch(() => null) : null;
+  return data
+    ? { status: r.status, data }
+    : { status: 503, data: { ok: false, error: 'The OLC server is offline. Try again later.' } };
 }
 
 function ensureLocalStore() {
@@ -143,7 +146,6 @@ function ensureLocalStore() {
           tier: 'infinity',
           unlimited: true,
           credits: null,
-          passwordHash: DEFAULT_ADMIN_PASS_HASH,
           expiresAt: null,
           isLifetime: true,
           updatedAt: Date.now()
@@ -160,6 +162,7 @@ function ensureLocalStore() {
   }
   const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
   parsed.users = parsed.users || {};
+  for (const u of Object.values(parsed.users)) delete u.passwordHash;
   parsed.codes = parsed.codes || {};
   parsed.apiKeys = parsed.apiKeys || {};
   parsed.gmail = parsed.gmail || {};
@@ -195,7 +198,6 @@ async function getUserRecord(email) {
       remote.credits = null;
       remote.isLifetime = true;
       remote.expiresAt = null;
-      if (!remote.passwordHash) remote.passwordHash = DEFAULT_ADMIN_PASS_HASH;
     } else if (typeof remote.credits !== 'number') {
       remote.credits = 100;
     }
@@ -211,7 +213,6 @@ async function getUserRecord(email) {
       tier: 'infinity',
       unlimited: true,
       credits: null,
-      passwordHash: DEFAULT_ADMIN_PASS_HASH,
       expiresAt: null,
       isLifetime: true,
       updatedAt: Date.now()
@@ -238,7 +239,6 @@ async function saveUserRecord(user) {
     user.credits = null;
     user.isLifetime = true;
     user.expiresAt = null;
-    if (!user.passwordHash) user.passwordHash = DEFAULT_ADMIN_PASS_HASH;
   } else if (typeof user.credits !== 'number') {
     user.credits = 100;
   }
@@ -290,7 +290,10 @@ async function deductCredits(email, amount = 1) {
 }
 
 async function checkAndTrackUsage(email, hasScreenshot) {
-  if (!email) return { allowed: true, credits: 100 };
+  if (IS_DESKTOP) {
+    const { status, data } = await forwardToServer('/api/credits/use', { screenshot: Boolean(hasScreenshot) }, requestUser.getStore()?.idToken);
+    return status === 503 ? { allowed: true, credits: null } : { ...data, allowed: Boolean(data.ok) };
+  }
   const user = await getUserRecord(email);
   if (isAdminUser(email, user)) {
     return { allowed: true, unlimited: true, credits: null };
@@ -339,9 +342,16 @@ async function getGmailCreds(email) {
 }
 
 async function getAllApiKeys() {
+  if (!HAS_SERVER_ACCESS) return {};
   const store = ensureLocalStore();
-  const remote = (await rtdbRequest('/api_keys')) || {};
-  return { ...(store.apiKeys || {}), ...remote };
+  try {
+    const apiKeys = (await firebase.dbRequest('/api_keys', 'GET', null, { server: true })) || {};
+    // Kept for when the database cannot be reached. Deleted keys must leave this copy too.
+    if (JSON.stringify(store.apiKeys) !== JSON.stringify(apiKeys)) saveLocalStore({ ...store, apiKeys });
+    return apiKeys;
+  } catch (_) {
+    return store.apiKeys;
+  }
 }
 
 async function getUserMemory(email) {
@@ -1126,81 +1136,12 @@ function listAvailableInstallers() {
     }));
 }
 
-async function callOllama({ tier = 'standard', messages, mode, screenSize, cwd, source, memoryNotes, recentChats, language }) {
-  const ollamaHost = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
-  const systemPrompt = buildSystemPrompt(mode, screenSize, cwd, source, memoryNotes, recentChats, language);
-
-  const tierPrefs = {
-    low: ['qwen2.5-coder:1.5b', 'llama3.2:1b', 'phi3:mini', 'gemma2:2b', 'qwen2.5:1.5b'],
-    fast: ['qwen2.5-coder:3b', 'llama3.2:3b', 'qwen2.5-coder:1.5b', 'phi3:mini'],
-    standard: ['qwen2.5-coder:7b', 'llama3.1:8b', 'codellama:7b', 'qwen2.5-coder:3b'],
-    high: ['qwen2.5-coder:14b', 'deepseek-coder-v2:16b', 'qwen2.5-coder:32b', 'qwen2.5-coder:7b', 'llama3.1:8b']
-  };
-  const preferred = tierPrefs[tier] || tierPrefs.standard;
-
-  let installed = [];
-  try {
-    const tagsRes = await fetch(`${ollamaHost}/api/tags`, { signal: AbortSignal.timeout(2500) });
-    if (tagsRes.ok) {
-      const tagsJson = await tagsRes.json().catch(() => ({}));
-      installed = Array.isArray(tagsJson.models) ? tagsJson.models.map((m) => m.name).filter(Boolean) : [];
-    }
-  } catch (_) {
-    throw new Error(`Ollama is not running at ${ollamaHost}. Start Ollama on your PC to use OLC Local.`);
-  }
-
-  if (!installed.length) {
-    throw new Error(`No Ollama models installed. Run e.g. "ollama pull ${preferred[0]}" on your PC.`);
-  }
-
-  let chosenModel = preferred.find((p) => installed.some((inst) => inst === p || inst.startsWith(p.split(':')[0] + ':'))) || installed[0];
-  const exactMatch = installed.find((inst) => inst === chosenModel);
-  if (!exactMatch) {
-    const base = chosenModel.split(':')[0];
-    chosenModel = installed.find((inst) => inst.startsWith(base)) || installed[0];
-  }
-
-  const chatMessages = [
-    { role: 'system', content: systemPrompt },
-    ...(messages || []).map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: String(m.content || '')
-    }))
-  ];
-
-  const numPredict = tier === 'low' ? 1024 : (tier === 'fast' ? 2048 : (tier === 'high' ? 8192 : 4096));
-  const r = await fetch(`${ollamaHost}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: chosenModel,
-      messages: chatMessages,
-      stream: false,
-      options: {
-        temperature: mode === 'code' ? 0.2 : 0.5,
-        num_predict: numPredict
-      }
-    })
-  });
-
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok || data.error) {
-    throw new Error(data.error || `Ollama error (HTTP ${r.status})`);
-  }
-
-  const tierLabel = tier.charAt(0).toUpperCase() + tier.slice(1);
-  return {
-    rawText: data.message?.content || '',
-    modelDisplay: `OLC Local · ${tierLabel} (${chosenModel})`
-  };
-}
-
 async function relayModel(modelId, opts) {
   const { messages, mode, screenSize, source, memoryNotes, recentChats, language, imageAttachments, cwd } = opts;
   const folder = getFolderContextSummary(cwd).trim();
   const r = await fetch(`${RELAY_URL}/api/relay`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${requestUser.getStore()?.idToken || ''}` },
     body: JSON.stringify({ modelId, messages, mode, screenSize, source, recentChats, language, imageAttachments, memoryNotes: folder ? [...memoryNotes, folder] : memoryNotes }),
     signal: AbortSignal.timeout(60000)
   }).catch(() => null);
@@ -1211,16 +1152,8 @@ async function relayModel(modelId, opts) {
 
 async function runModelWithFallback(modelId, opts) {
   const hasOwnKey = PROVIDER_KEYS.some((k) => process.env[k]) || Object.values(opts.customKeys || {}).some(Boolean);
-  if (!hasOwnKey && LOCAL_TOKEN && !modelId.startsWith('olc-local')) return relayModel(modelId, opts);
+  if (!hasOwnKey && LOCAL_TOKEN) return relayModel(modelId, opts);
   const tryPrimary = async () => {
-    if (modelId.startsWith('olc-local')) {
-      const localTier = modelId === 'olc-local-low'
-        ? 'low'
-        : (modelId === 'olc-local-fast'
-          ? 'fast'
-          : (modelId === 'olc-local-high' ? 'high' : 'standard'));
-      return callOllama({ ...opts, tier: localTier });
-    }
     if (modelId === 'olc-codex-high') {
       return callMistral({ ...opts, mistralKey: opts.customKeys?.mistral, geminiKey: opts.customKeys?.gemini });
     }
@@ -1284,6 +1217,30 @@ async function runModelWithFallback(modelId, opts) {
   throw new Error(msg);
 }
 
+const loginCodes = new Map();
+const redeeming = new Set();
+
+async function sessionReply(who) {
+  return requestUser.run(who, async () => {
+    let user = await getUserRecord(who.email);
+    if (!user) {
+      user = {
+        email: who.email,
+        name: who.email.split('@')[0],
+        role: 'user',
+        tier: 'free',
+        unlimited: false,
+        credits: 100,
+        isLifetime: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      };
+      await rtdbRequest(`/users/${encodeEmailKey(who.email)}`, 'PUT', user);
+    }
+    return { ok: true, user: sanitizeUserForClient(user), uid: who.uid, isAdmin: who.admin };
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
@@ -1306,12 +1263,27 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 429, { ok: false, error: 'Too many requests. Wait a minute and try again.' });
     }
 
+    // Who is asking comes only from a checked Firebase token, never from the request body.
+    const bearerToken = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1] || '';
+    let me = null;
+    if (desktop) me = await firebase.session.get();
+    else if (LOGIN_REQUIRED.test(pathname)) me = await firebase.verifyIdToken(bearerToken);
+    if (!me && LOGIN_REQUIRED.test(pathname)) return sendJson(res, 401, { ok: false, error: 'Sign in again to continue.' });
+    if (/^\/api\/(admin\/|codes\/(generate|delete)$)/.test(pathname) && !me.admin) return sendJson(res, 403, { ok: false, error: 'Admin only.' });
+    if (me) requestUser.enterWith(me);
+    if (SERVER_ONLY.test(pathname) && req.method === 'POST') {
+      if (IS_DESKTOP) {
+        const { status, data } = await forwardToServer(pathname, await readBody(req), me.idToken);
+        return sendJson(res, status, data);
+      }
+      if (!HAS_SERVER_ACCESS) return sendJson(res, 503, { ok: false, error: 'The OLC server is not set up yet.' });
+    }
+
     // Model call only, for OLC Desktop installs without their own provider keys.
     if (pathname === '/api/relay' && req.method === 'POST') {
       const b = await readBody(req);
       if (!Array.isArray(b.messages) || !b.messages.length) return sendJson(res, 400, { ok: false, error: 'Messages required.' });
       const modelId = String(b.modelId || 'olc-auto');
-      if (modelId.startsWith('olc-local')) return sendJson(res, 400, { ok: false, error: 'OLC Local runs on your own computer.' });
       const out = await runModelWithFallback(modelId, {
         messages: b.messages,
         mode: b.mode || 'chat',
@@ -1335,18 +1307,13 @@ const server = http.createServer(async (req, res) => {
         platform: process.platform,
         shortcut: getShortcutLabel(),
         screenSize: size,
-        databaseUrl: RTDB_BASE,
         installers: listAvailableInstallers(),
         models: [
           { id: 'olc-fast', name: 'OLC Fast 1.0.0' },
           { id: 'olc-smart-standard', name: 'OLC Smart · Standard' },
           { id: 'olc-smart-high', name: 'OLC Smart · High' },
           { id: 'olc-codex-standard', name: 'OLC Codex · Standard' },
-          { id: 'olc-codex-high', name: 'OLC Codex · High' },
-          { id: 'olc-local-low', name: 'OLC Local · Low' },
-          { id: 'olc-local-fast', name: 'OLC Local · Fast' },
-          { id: 'olc-local-standard', name: 'OLC Local · Standard' },
-          { id: 'olc-local-high', name: 'OLC Local · High' }
+          { id: 'olc-codex-high', name: 'OLC Codex · High' }
         ]
       });
     }
@@ -1386,7 +1353,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/image/generate' && req.method === 'POST') {
       const body = await readBody(req);
-      const userEmail = body.userEmail || null;
+      const userEmail = me.email;
       const usageCheck = await checkAndTrackUsage(userEmail, false);
       if (!usageCheck.allowed) return sendJson(res, 429, { ok: false, error: usageCheck.error });
       const imgRes = await generatePhoto({ prompt: body.prompt, geminiKey: body.customKeys?.gemini });
@@ -1464,55 +1431,17 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, text: transcript });
     }
 
-    if (pathname === '/api/ollama/pull' && req.method === 'POST') {
-      const body = await readBody(req);
-      const tier = body.tier || 'standard';
-      const ollamaHost = (process.env.OLLAMA_HOST || 'http://127.0.0.1:11434').replace(/\/$/, '');
-      const tierMap = {
-        low: 'qwen2.5-coder:1.5b',
-        fast: 'qwen2.5-coder:3b',
-        standard: 'qwen2.5-coder:7b',
-        high: 'qwen2.5-coder:14b'
-      };
-      const targetModel = body.model || tierMap[tier] || 'qwen2.5-coder:7b';
-      try {
-        const tagsRes = await fetch(`${ollamaHost}/api/tags`, { signal: AbortSignal.timeout(2500) });
-        if (!tagsRes.ok) throw new Error('Ollama is not responding');
-        const tagsJson = await tagsRes.json().catch(() => ({}));
-        const installed = Array.isArray(tagsJson.models) ? tagsJson.models.map((m) => m.name) : [];
-        if (installed.some((m) => m === targetModel || m.startsWith(targetModel.split(':')[0] + ':'))) {
-          return sendJson(res, 200, { ok: true, status: 'ready', model: targetModel });
-        }
-        const pullRes = await fetch(`${ollamaHost}/api/pull`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: targetModel, stream: false })
-        });
-        const pullJson = await pullRes.json().catch(() => ({}));
-        if (!pullRes.ok || pullJson.error) {
-          throw new Error(pullJson.error || `Failed to pull ${targetModel}`);
-        }
-        return sendJson(res, 200, { ok: true, status: 'installed', model: targetModel });
-      } catch (err) {
-        return sendJson(res, 500, { ok: false, error: err.message, model: targetModel });
-      }
-    }
-
     if (pathname === '/api/chat' && req.method === 'POST') {
       const body = await readBody(req);
       const source = desktop && body.source !== 'web' ? 'desktop' : 'web';
-      const userEmail = body.userEmail || null;
+      const userEmail = me.email;
 
       const modelId = body.modelId || 'olc-auto';
-      const isLocalModel = String(modelId).startsWith('olc-local');
 
       // Web cannot capture screen; uploaded attachments are allowed on both
       const screenBase64 = source === 'web' ? null : (body.screenshotBase64 || null);
-      let usageCheck = { allowed: true, unlimited: isLocalModel, credits: null };
-      if (!isLocalModel) {
-        usageCheck = await checkAndTrackUsage(userEmail, Boolean(screenBase64));
-        if (!usageCheck.allowed) return sendJson(res, 402, { ok: false, error: usageCheck.error });
-      }
+      const usageCheck = await checkAndTrackUsage(userEmail, Boolean(screenBase64));
+      if (!usageCheck.allowed) return sendJson(res, 402, { ok: false, error: usageCheck.error });
       const lastUserText = body.messages?.[body.messages.length - 1]?.content || '';
       const mode = detectAutoMode(lastUserText, body.mode || 'auto', { source, cwd: body.cwd });
 
@@ -1764,141 +1693,81 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (pathname === '/api/auth/google-link' && req.method === 'POST') {
+    if (pathname === '/api/credits/use' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
-      const googleEmail = String(body.googleEmail || '').trim().toLowerCase();
-      if (!email) return sendJson(res, 400, { ok: false, error: 'Account email required.' });
-      const user = await getUserRecord(email);
-      if (!user) return sendJson(res, 404, { ok: false, error: 'Account not found.' });
-
-      if (user.linkedGoogleEmail) {
-        await rtdbRequest(`/google_links/${encodeEmailKey(user.linkedGoogleEmail)}`, 'DELETE');
-      }
-      if (googleEmail) {
-        if (!googleEmail.includes('@')) return sendJson(res, 400, { ok: false, error: 'Enter a valid Google email.' });
-        user.linkedGoogleEmail = googleEmail;
-        await rtdbRequest(`/google_links/${encodeEmailKey(googleEmail)}`, 'PUT', {
-          primaryEmail: email,
-          googleEmail,
-          linkedAt: Date.now()
-        });
-      } else {
-        delete user.linkedGoogleEmail;
-      }
-      user.updatedAt = Date.now();
-      await saveUserRecord(user);
-      return sendJson(res, 200, { ok: true, user: sanitizeUserForClient(user) });
+      const { allowed, ...rest } = await checkAndTrackUsage(me.email, Boolean(body.screenshot));
+      return sendJson(res, allowed ? 200 : 402, { ok: allowed, ...rest });
     }
 
-    if (pathname === '/api/auth/google-login' && req.method === 'POST') {
-      const body = await readBody(req);
-      const googleEmail = String(body.googleEmail || '').trim().toLowerCase();
-      if (!googleEmail || !googleEmail.includes('@')) {
-        return sendJson(res, 400, { ok: false, error: 'Enter your linked Google email.' });
-      }
-      const link = await rtdbRequest(`/google_links/${encodeEmailKey(googleEmail)}`);
-      if (!link || !link.primaryEmail) {
-        return sendJson(res, 403, { ok: false, error: 'This Google account is not linked. Sign in with email & password and set your Google account in Account Settings first.' });
-      }
-      const user = await getUserRecord(link.primaryEmail);
-      if (!user) return sendJson(res, 404, { ok: false, error: 'Linked account not found.' });
-      return sendJson(res, 200, { ok: true, user: sanitizeUserForClient(user), isAdmin: isAdminUser(user.email, user) });
+    // One-time code that signs OLC Desktop in to the account that made it.
+    if (pathname === '/api/auth/desktop-code' && req.method === 'POST') {
+      const now = Date.now();
+      for (const [c, rec] of loginCodes) if (rec.expiresAt < now || rec.uid === me.uid) loginCodes.delete(c);
+      const code = String(crypto.randomInt(0, 1e12)).padStart(12, '0');
+      loginCodes.set(code, { uid: me.uid, expiresAt: now + 10 * 60 * 1000 });
+      return sendJson(res, 200, { ok: true, code });
     }
 
     if (pathname === '/api/auth/redeem-login-code' && req.method === 'POST') {
       const body = await readBody(req);
       const code = String(body.code || '').replace(/\D/g, '');
       if (code.length !== 12) return sendJson(res, 400, { ok: false, error: 'Enter a valid 12-digit login code.' });
-      const rec = await rtdbRequest(`/desktop_login_codes/${code}`);
-      if (!rec || !rec.email) return sendJson(res, 404, { ok: false, error: 'Login code not found or already used.' });
-      if (rec.expiresAt && Date.now() > Number(rec.expiresAt)) {
-        await rtdbRequest(`/desktop_login_codes/${code}`, 'DELETE').catch(() => {});
-        return sendJson(res, 400, { ok: false, error: 'Login code expired. Generate a new one on olcai.web.app.' });
+      if (desktop) {
+        const { status, data } = await forwardToServer(pathname, { code });
+        if (!data.ok) return sendJson(res, status, data);
+        return sendJson(res, 200, await sessionReply(await firebase.session.signInWithCustomToken(data.customToken)));
       }
-      await rtdbRequest(`/desktop_login_codes/${code}`, 'DELETE').catch(() => {});
-      const user = await getUserRecord(rec.email);
-      if (!user) return sendJson(res, 404, { ok: false, error: 'Account not found.' });
-      const isUnlimited = Boolean(user?.isAdmin || user?.role === 'admin' || String(rec.email || '').toLowerCase() === 'bakipakilaki@gmail.com');
-      return sendJson(res, 200, { ok: true, user: sanitizeUserForClient(user), isAdmin: isUnlimited });
+      const rec = loginCodes.get(code);
+      loginCodes.delete(code);
+      if (!rec || rec.expiresAt < Date.now()) return sendJson(res, 404, { ok: false, error: 'Login code not found, expired or already used.' });
+      return sendJson(res, 200, { ok: true, customToken: firebase.createCustomToken(rec.uid) });
     }
 
     if (pathname === '/api/auth/login' && req.method === 'POST') {
       const body = await readBody(req);
       const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
-      const action = body.action || 'login';
-
-      if (!email || !email.includes('@')) {
-        return sendJson(res, 400, { ok: false, error: 'Enter a valid email address.' });
+      if (!email.includes('@')) return sendJson(res, 400, { ok: false, error: 'Enter a valid email address.' });
+      if (!password) return sendJson(res, 400, { ok: false, error: 'Enter your password.' });
+      try {
+        const user = body.action === 'register'
+          ? await firebase.session.signUp(email, password)
+          : await firebase.session.signIn(email, password);
+        return sendJson(res, 200, await sessionReply(user));
+      } catch (err) {
+        return sendJson(res, 401, { ok: false, error: err.message });
       }
-      if (!password || password.length < 4) {
-        return sendJson(res, 400, { ok: false, error: 'Password must be at least 4 characters.' });
-      }
+    }
 
-      const passHash = sha256Hex(password);
-      let user = await getUserRecord(email);
+    if (pathname === '/api/auth/session' && req.method === 'POST') {
+      return sendJson(res, 200, me ? await sessionReply(me) : { ok: false, offline: !firebase.session.loaded, error: 'Signed out.' });
+    }
 
-      if (email === ADMIN_EMAIL) {
-        const expected = adminPassHash(user, desktop);
-        if (passHash !== expected) {
-          return sendJson(res, 401, { ok: false, error: 'Invalid admin password.' });
-        }
-        return sendJson(res, 200, { ok: true, user: sanitizeUserForClient(user), isAdmin: true, unlimited: true });
-      }
+    if (pathname === '/api/auth/logout' && req.method === 'POST') {
+      firebase.session.signOut();
+      return sendJson(res, 200, { ok: true });
+    }
 
-      if (action === 'register') {
-        if (user) return sendJson(res, 409, { ok: false, error: 'Account already exists. Sign in instead.' });
-        user = {
-          email,
-          name: String(body.name || '').trim() || email.split('@')[0],
-          role: 'user',
-          tier: 'free',
-          unlimited: false,
-          passwordHash: passHash,
-          expiresAt: null,
-          isLifetime: false,
-          createdAt: Date.now(),
-          updatedAt: Date.now()
-        };
-        await saveUserRecord(user);
-        return sendJson(res, 200, { ok: true, user: sanitizeUserForClient(user), isAdmin: false, unlimited: false });
-      }
-
-      if (!user) {
-        return sendJson(res, 404, { ok: false, error: 'No account found with this email. Switch to Create Account.' });
-      } else if (user.passwordHash && user.passwordHash !== passHash) {
-        return sendJson(res, 401, { ok: false, error: 'Incorrect password.' });
-      } else if (!user.passwordHash) {
-        user.passwordHash = passHash;
-        await saveUserRecord(user);
-      }
-
-      return sendJson(res, 200, { ok: true, user: sanitizeUserForClient(user), isAdmin: false, unlimited: user.tier === 'infinity' });
+    if (pathname === '/api/auth/reset' && req.method === 'POST') {
+      const body = await readBody(req);
+      // Same answer whether or not the account exists.
+      await firebase.identity('sendOobCode', { requestType: 'PASSWORD_RESET', email: String(body.email || '').trim() }).catch(() => {});
+      return sendJson(res, 200, { ok: true });
     }
 
     if (pathname === '/api/auth/change-password' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
-      const currentPassword = String(body.currentPassword || '');
-      const newPassword = String(body.newPassword || '');
-      if (!email || newPassword.length < 4) {
-        return sendJson(res, 400, { ok: false, error: 'New password must be at least 4 characters.' });
+      try {
+        await firebase.session.changePassword(String(body.currentPassword || ''), String(body.newPassword || ''));
+        return sendJson(res, 200, { ok: true });
+      } catch (err) {
+        return sendJson(res, 401, { ok: false, error: err.message });
       }
-      const user = await getUserRecord(email);
-      if (!user) return sendJson(res, 404, { ok: false, error: 'Account not found.' });
-      if (user.passwordHash && user.passwordHash !== sha256Hex(currentPassword)) {
-        return sendJson(res, 401, { ok: false, error: 'Current password is incorrect.' });
-      }
-      user.passwordHash = sha256Hex(newPassword);
-      user.updatedAt = Date.now();
-      await saveUserRecord(user);
-      return sendJson(res, 200, { ok: true });
     }
 
     if (pathname === '/api/usage' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       if (!email) return sendJson(res, 400, { ok: false, error: 'Email required' });
       const summary = await getUserUsageSummary(email);
       const memory = await getUserMemory(email);
@@ -1907,7 +1776,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/memory/clear' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       if (!email) return sendJson(res, 400, { ok: false, error: 'Email required' });
       const key = encodeEmailKey(email);
       const store = ensureLocalStore();
@@ -1919,7 +1788,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/chats/list' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       if (!email) return sendJson(res, 400, { ok: false, error: 'Email required' });
       const key = encodeEmailKey(email);
       const remote = (await rtdbRequest(`/chats/${key}`)) || {};
@@ -1929,7 +1798,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/chats/save' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const chat = body.chat;
       if (!email || !chat?.id) return sendJson(res, 400, { ok: false, error: 'Email and chat required' });
       const key = encodeEmailKey(email);
@@ -1945,7 +1814,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/chats/delete' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const chatId = String(body.chatId || '').trim();
       if (!email || !chatId) return sendJson(res, 400, { ok: false, error: 'Email and chatId required' });
       const key = encodeEmailKey(email);
@@ -1955,13 +1824,6 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/codes/generate' && req.method === 'POST') {
       const body = await readBody(req);
-      const adminEmail = String(body.adminEmail || '').trim().toLowerCase();
-      const adminPassword = String(body.adminPassword || '');
-      const adminRec = await getUserRecord(ADMIN_EMAIL);
-      const expectedHash = adminPassHash(adminRec, desktop);
-      if (adminEmail !== ADMIN_EMAIL || sha256Hex(adminPassword) !== expectedHash) {
-        return sendJson(res, 403, { ok: false, error: 'Admin authentication required.' });
-      }
 
       const count = Math.max(1, Number(body.count || 1));
       const codeType = body.type === 'credits' || Number(body.creditsAmount) > 0 ? 'credits' : 'tier';
@@ -2014,13 +1876,16 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/codes/redeem' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const code = String(body.code || '').trim().toUpperCase();
       if (!email) return sendJson(res, 400, { ok: false, error: 'Sign in first to redeem a code.' });
       if (!/^[A-Z0-9]{11}$/.test(code)) {
         return sendJson(res, 400, { ok: false, error: 'Code must be exactly 11 letters and numbers.' });
       }
 
+      if (redeeming.has(code)) return sendJson(res, 409, { ok: false, error: 'This code is being redeemed.' });
+      redeeming.add(code);
+      res.on('close', () => redeeming.delete(code));
       const store = ensureLocalStore();
       const record = (await rtdbRequest(`/codes/${code}`)) || store.codes[code];
       if (!record) return sendJson(res, 404, { ok: false, error: 'Code not found. Purchase codes on bytestore.web.app.' });
@@ -2066,13 +1931,6 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/admin/overview' && req.method === 'POST') {
       const body = await readBody(req);
-      const adminEmail = String(body.adminEmail || '').trim().toLowerCase();
-      const adminPassword = String(body.adminPassword || '');
-      const adminRec = await getUserRecord(ADMIN_EMAIL);
-      const expectedHash = adminPassHash(adminRec, desktop);
-      if (adminEmail !== ADMIN_EMAIL || sha256Hex(adminPassword) !== expectedHash) {
-        return sendJson(res, 403, { ok: false, error: 'Admin authentication required.' });
-      }
       const remoteUsers = (await rtdbRequest('/users')) || {};
       const remoteCodes = (await rtdbRequest('/codes')) || {};
       const store = ensureLocalStore();
@@ -2087,13 +1945,6 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/admin/subscription' && req.method === 'POST') {
       const body = await readBody(req);
-      const adminEmail = String(body.adminEmail || '').trim().toLowerCase();
-      const adminPassword = String(body.adminPassword || '');
-      const adminRec = await getUserRecord(ADMIN_EMAIL);
-      const expectedHash = adminPassHash(adminRec, desktop);
-      if (adminEmail !== ADMIN_EMAIL || sha256Hex(adminPassword) !== expectedHash) {
-        return sendJson(res, 403, { ok: false, error: 'Admin authentication required.' });
-      }
       const targetEmail = String(body.targetEmail || '').trim().toLowerCase();
       if (!targetEmail) return sendJson(res, 400, { ok: false, error: 'Target email required.' });
 
@@ -2117,13 +1968,6 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/admin/credits' && req.method === 'POST') {
       const body = await readBody(req);
-      const adminEmail = String(body.adminEmail || '').trim().toLowerCase();
-      const adminPassword = String(body.adminPassword || '');
-      const adminRec = await getUserRecord(ADMIN_EMAIL);
-      const expectedHash = adminPassHash(adminRec, desktop);
-      if (adminEmail !== ADMIN_EMAIL || sha256Hex(adminPassword) !== expectedHash) {
-        return sendJson(res, 403, { ok: false, error: 'Admin authentication required.' });
-      }
       const targetEmail = String(body.targetEmail || '').trim().toLowerCase();
       if (!targetEmail) return sendJson(res, 400, { ok: false, error: 'Target email required.' });
       const user = (await getUserRecord(targetEmail)) || {
@@ -2145,7 +1989,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/keys/list' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       if (!email) return sendJson(res, 400, { ok: false, error: 'Email required' });
       const user = await getUserRecord(email);
       const isAdmin = isAdminUser(email, user);
@@ -2164,7 +2008,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/keys/create' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       if (!email) return sendJson(res, 400, { ok: false, error: 'Sign in first to create an API key.' });
       const user = await getUserRecord(email);
       const isAdmin = isAdminUser(email, user);
@@ -2196,13 +2040,13 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/keys/delete' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const keyId = String(body.keyId || '').trim();
       if (!email || !keyId) return sendJson(res, 400, { ok: false, error: 'Email and keyId required.' });
       const allKeys = await getAllApiKeys();
       const rec = allKeys[keyId];
       if (!rec) return sendJson(res, 404, { ok: false, error: 'API key not found.' });
-      if (rec.ownerEmail !== email && email !== ADMIN_EMAIL) {
+      if (rec.ownerEmail !== email && !me.admin) {
         return sendJson(res, 403, { ok: false, error: 'Not authorized to delete this key.' });
       }
       const store = ensureLocalStore();
@@ -2214,13 +2058,6 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/admin/keys/create' && req.method === 'POST') {
       const body = await readBody(req);
-      const adminEmail = String(body.adminEmail || '').trim().toLowerCase();
-      const adminPassword = String(body.adminPassword || '');
-      const adminRec = await getUserRecord(ADMIN_EMAIL);
-      const expectedHash = adminPassHash(adminRec, desktop);
-      if (adminEmail !== ADMIN_EMAIL || sha256Hex(adminPassword) !== expectedHash) {
-        return sendJson(res, 403, { ok: false, error: 'Admin authentication required.' });
-      }
       const targetEmail = String(body.targetEmail || ADMIN_EMAIL).trim().toLowerCase();
       const keyId = 'key_' + Date.now().toString(36) + '_' + crypto.randomBytes(4).toString('hex');
       const secret = 'olc_live_' + crypto.randomBytes(20).toString('hex');
@@ -2312,7 +2149,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/gmail/connect' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const gmailEmail = String(body.gmailEmail || email).trim().toLowerCase();
       const accessToken = String(body.accessToken || '').trim();
       const appPassword = String(body.appPassword || '').trim();
@@ -2336,7 +2173,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/gmail/status' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       if (!email) return sendJson(res, 400, { ok: false, error: 'Email required.' });
       const creds = await getGmailCreds(email);
       return sendJson(res, 200, {
@@ -2349,7 +2186,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/gmail/disconnect' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       if (!email) return sendJson(res, 400, { ok: false, error: 'Email required.' });
       const store = ensureLocalStore();
       delete store.gmail[email];
@@ -2360,7 +2197,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/gmail/list' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const creds = await getGmailCreds(email);
       if (!creds) return sendJson(res, 400, { ok: false, error: 'Gmail is not connected.' });
       const emails = await gmailHelper.listEmails(creds, body.query || '', body.maxResults || 12);
@@ -2369,7 +2206,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/gmail/read' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const creds = await getGmailCreds(email);
       if (!creds) return sendJson(res, 400, { ok: false, error: 'Gmail is not connected.' });
       const msg = await gmailHelper.readEmail(creds, body.id);
@@ -2378,7 +2215,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/gmail/send' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const creds = await getGmailCreds(email);
       if (!creds) return sendJson(res, 400, { ok: false, error: 'Gmail is not connected.' });
       const sent = await gmailHelper.sendEmail(creds, { to: body.to, subject: body.subject, body: body.body });
@@ -2387,7 +2224,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/gmail/reply' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const creds = await getGmailCreds(email);
       if (!creds) return sendJson(res, 400, { ok: false, error: 'Gmail is not connected.' });
       const sent = await gmailHelper.replyEmail(creds, { messageId: body.id, body: body.body });
@@ -2396,7 +2233,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/gmail/trash' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const creds = await getGmailCreds(email);
       if (!creds) return sendJson(res, 400, { ok: false, error: 'Gmail is not connected.' });
       const out = await gmailHelper.trashEmail(creds, body.id);
@@ -2405,7 +2242,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/gmail/mark' && req.method === 'POST') {
       const body = await readBody(req);
-      const email = String(body.email || '').trim().toLowerCase();
+      const { email } = me;
       const creds = await getGmailCreds(email);
       if (!creds) return sendJson(res, 400, { ok: false, error: 'Gmail is not connected.' });
       const out = await gmailHelper.markEmail(creds, body.id, { read: body.read, starred: body.starred });
@@ -2460,4 +2297,11 @@ const ready = new Promise((resolve, reject) => {
 });
 server.listen(PORT, HOST);
 
-module.exports = { ready };
+// Database access for the desktop window, always as the signed-in user.
+async function userDb(subPath, method, body) {
+  const me = await firebase.session.get();
+  if (!me) throw new Error('Sign in again to continue.');
+  return firebase.dbRequest(subPath, method, body, { idToken: me.idToken });
+}
+
+module.exports = { ready, session: firebase.session, userDb };

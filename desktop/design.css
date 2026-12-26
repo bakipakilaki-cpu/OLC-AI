@@ -214,9 +214,6 @@ select option { background: var(--surface); color: var(--text); }
 .gpt-send-btn:hover, .send-arrow:hover { background: var(--accent-hover); opacity: 1; }
 .gpt-send-btn.is-stop, .send-arrow.is-stop { background: #d63d1f !important; }
 .upload-chip, .screen-chip { background: var(--surface-2); }
-#ollamaInstallBar { background: var(--surface-2) !important; border-color: var(--border) !important; color: var(--text) !important; }
-#ollamaInstallTime, #ollamaFixActions button { color: var(--accent-text) !important; }
-#ollamaFixActions button { background: var(--accent-soft) !important; border-color: transparent !important; }
 
 /* ---------- Pages, cards, tables ---------- */
 .section { padding: 40px 28px 44px; }
@@ -389,6 +386,7 @@ select option { background: var(--surface); color: var(--text); }
 
 /* Native dialogs */
 .olc-dialog { width: min(420px, calc(100vw - 32px)); margin: auto; padding: 20px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: var(--shadow); }
+.olc-dialog p { margin-top: 10px; }
 .olc-dialog::backdrop { background: rgba(8, 11, 14, .6); }
 .olc-dialog label { display: grid; gap: 6px; margin-top: 14px; font-size: 13.5px; }
 .olc-dialog :is(input, select, textarea) { width: 100%; min-height: 44px; padding: 10px 12px; font-size: 16px; }

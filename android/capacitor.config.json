@@ -1,9 +1,9 @@
 {
   "appId": "app.web.olcai.mobile",
   "appName": "OLC Phone",
-  "webDir": "../web",
-  "server": {
-    "url": "https://olcai.web.app",
-    "cleartext": false
+  "webDir": "www",
+  "backgroundColor": "#181a1c",
+  "plugins": {
+    "SystemBars": { "style": "DARK", "initialViewportFitValueHint": "cover" }
   }
 }
