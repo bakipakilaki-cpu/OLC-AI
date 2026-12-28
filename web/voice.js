@@ -1,11 +1,11 @@
 // Shared ChatGPT-style Voice Mode controller (Animated Orb + 5 Voices + 80 Languages + Mic STT + Speech TTS)
 (() => {
   const OLC_VOICES = [
-    { id: 'atlas', name: 'Atlas', desc: 'Calm & deep', pitch: 0.85, rate: 0.96, prefer: /daniel|alex|david|google uk english male|aaron/i },
-    { id: 'nova', name: 'Nova', desc: 'Warm & natural', pitch: 1.12, rate: 1.03, prefer: /samantha|victoria|karen|zira|aria|google us english/i },
-    { id: 'echo', name: 'Echo', desc: 'Crisp & fast', pitch: 1.0, rate: 1.13, prefer: /nicky|moira|tessa|mark|ryan/i },
-    { id: 'lyra', name: 'Lyra', desc: 'Soft & studio', pitch: 1.08, rate: 0.93, prefer: /ava|allison|kate|serena|susan/i },
-    { id: 'titan', name: 'Titan', desc: 'Bold & steady', pitch: 0.76, rate: 0.95, prefer: /fred|rishi|george|guy|tom/i }
+    { id: 'atlas', name: 'Atlas', desc: 'Calm', rate: 0.98, prefer: /daniel|alex|david|aaron|evan|nathan|guy|andrew|google uk english male/i },
+    { id: 'nova', name: 'Nova', desc: 'Warm', rate: 1, prefer: /samantha|zoe|aria|jenny|zira|google us english/i },
+    { id: 'echo', name: 'Echo', desc: 'Quick', rate: 1.08, prefer: /nicky|moira|tessa|ryan|mark|emma/i },
+    { id: 'lyra', name: 'Lyra', desc: 'Soft', rate: 0.95, prefer: /ava|allison|kate|serena|susan|michelle/i },
+    { id: 'titan', name: 'Titan', desc: 'Steady', rate: 0.96, prefer: /tom|rishi|george|oliver|brian|christopher/i }
   ];
 
   // 80 languages (77+ global languages including Serbian & Russian)
@@ -91,6 +91,166 @@
     ['ga-IE', 'Irish (Gaeilge)'],
     ['cy-GB', 'Welsh (Cymraeg)']
   ];
+
+  // Joke and robot voices that come with macOS. They must never read a reply.
+  const BAD_VOICES = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|fred|good news|hysterical|jester|junior|kathy|organ|pipe organ|princess|ralph|superstar|trinoids|whisper|wobble|zarvox)\b/i;
+  const ROBOT_VOICES = /^(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley)\b|espeak/i;
+  // When a language has no voice of its own, these sound right. Any other voice would read it with a foreign accent.
+  const CLOSE_LANGUAGES = { sr: ['hr', 'bs'], bs: ['hr', 'sr'], hr: ['bs', 'sr'], nb: ['no', 'nn'], fil: ['tl'], he: ['iw'], id: ['in'] };
+  const SOUTH_SLAVIC = ['sr', 'hr', 'bs'];
+  const COMMON_WORDS = {
+    en: 'the and is are you your to of in it that for with this have can what not be my was will how hello hi thanks yes please',
+    sr: 'je i da se na u su za sam si ti ja od što šta sta kako ovo to koji koja koje ali ili nije nisam mogu možeš mozes može moze imam ima biti bi ako kad sa će ce ću cu samo sada dobro zdravo ćao cao hvala molim treba tvoj moj vam mi te ga',
+    sl: 'je in da se na ne za sem si ti jaz od kaj kako to ki ali ni lahko ima če bi samo zdaj dobro živjo hvala prosim ste smo pa tudi',
+    de: 'der die das und ist nicht ich du sie wir ein eine zu mit für auf von den wie was kann hallo danke bitte',
+    fr: 'le la les et est une des pas je tu vous nous pour avec que qui dans sur bonjour merci oui ce du',
+    es: 'el la los las y es una no que de en por con para yo tú usted como qué hola gracias sí está puedo del',
+    it: 'il lo la gli e è una non che di per con sono come cosa ciao grazie sì posso della questo',
+    pt: 'o os as e é uma não que de em por com para eu você como olá obrigado sim está posso do da isso',
+    nl: 'de het een en is niet ik je jij wij van voor met op dat wat hoe kan hallo bedankt ja',
+    pl: 'i w z na nie to jest się że co jak do dla ale czy mogę cześć dziękuję tak jestem są',
+    cs: 'a je se na v že to jak co ale pro jsem jsi není mohu ahoj děkuji ano jsou který',
+    sk: 'a je sa na v že to ako čo ale pre som si nie je môžem ahoj ďakujem áno sú ktorý',
+    hu: 'a az és van nem hogy egy ez én te mit szia köszönöm igen vagy de meg',
+    ro: 'și este nu că un o de la cu pentru eu tu ce cum salut mulțumesc da sunt pot',
+    tr: 've bir bu için ne ben sen değil var mı nasıl merhaba teşekkürler evet çok ile',
+    sv: 'och är inte jag du det en ett för med som på vad hur hej tack ja kan'
+  };
+  const WORD_SETS = Object.entries(COMMON_WORDS).map(([base, words]) => [base, new Set(words.split(' '))]);
+  const SCRIPTS = [
+    [/[\u3040-\u30ff]/, ['ja']], [/[\uac00-\ud7af]/, ['ko']], [/[\u4e00-\u9fff]/, ['zh', 'ja']],
+    [/[\u0370-\u03ff]/, ['el']], [/[\u0590-\u05ff]/, ['he']], [/[\u0600-\u06ff]/, ['ar', 'fa', 'ur']],
+    [/[\u0900-\u097f]/, ['hi', 'mr', 'ne']], [/[\u0980-\u09ff]/, ['bn']], [/[\u0a00-\u0a7f]/, ['pa']],
+    [/[\u0a80-\u0aff]/, ['gu']], [/[\u0b80-\u0bff]/, ['ta']], [/[\u0c00-\u0c7f]/, ['te']], [/[\u0c80-\u0cff]/, ['kn']],
+    [/[\u0d00-\u0d7f]/, ['ml']], [/[\u0d80-\u0dff]/, ['si']], [/[\u0e00-\u0e7f]/, ['th']], [/[\u0e80-\u0eff]/, ['lo']],
+    [/[\u1000-\u109f]/, ['my']], [/[\u1780-\u17ff]/, ['km']], [/[\u10a0-\u10ff]/, ['ka']], [/[\u0530-\u058f]/, ['hy']],
+    [/[\u1200-\u137f]/, ['am']]
+  ];
+  const CYRILLIC = ['ru', 'sr', 'uk', 'bg', 'mk', 'kk', 'mn'];
+
+  const baseOf = (code) => String(code || '').toLowerCase().split(/[-_]/)[0];
+  // Keeps the chosen region (en-GB, pt-PT) when the text is in the same language.
+  const fullCode = (base, chosen) => (baseOf(chosen) === base ? chosen : (OLC_LANGUAGES.find(([code]) => baseOf(code) === base)?.[0] || base));
+
+  // The language a text is written in, or `chosen` when the text does not tell.
+  function detectLanguage(text, chosen) {
+    const sample = String(text || '').slice(0, 1500).toLowerCase();
+    const chosenBase = baseOf(chosen);
+    const letters = (sample.match(/\p{L}/gu) || []).length || 1;
+    const share = (re) => (sample.match(new RegExp(re.source, 'g')) || []).length / letters;
+
+    if (share(/[\u0400-\u04ff]/) > 0.4) {
+      if (/[ђћ]/.test(sample)) return fullCode('sr', chosen);
+      if (/[ѓќѕ]/.test(sample)) return fullCode('mk', chosen);
+      if (/[іїєґ]/.test(sample) && chosenBase !== 'kk') return fullCode('uk', chosen);
+      if (CYRILLIC.includes(chosenBase)) return chosen;
+      if (/[јљњџ]/.test(sample)) return fullCode('sr', chosen);
+      if (/[ыэё]/.test(sample)) return fullCode('ru', chosen);
+      return fullCode(/(^|\s)(је|да|се|сам|шта|како|здраво|хвала)(\s|$|[,.!?])/.test(sample) ? 'sr' : 'ru', chosen);
+    }
+    for (const [re, bases] of SCRIPTS) {
+      if (share(re) > 0.25) return bases.includes(chosenBase) ? chosen : fullCode(bases[0], chosen);
+    }
+
+    const words = sample.match(/\p{L}+/gu) || [];
+    const south = SOUTH_SLAVIC.includes(chosenBase);
+    let best = null;
+    let bestScore = 0;
+    let chosenScore = 0;
+    for (const [base, set] of WORD_SETS) {
+      let score = words.filter((w) => set.has(w)).length;
+      if (base === 'sr') score += (sample.match(/[ćđ]/g) || []).length;
+      if (base === chosenBase || (base === 'sr' && south)) chosenScore = score;
+      if (score > bestScore) { best = base; bestScore = score; }
+    }
+    if (!best || chosenScore === bestScore) return chosen;
+    // A chosen language without a word list is replaced only when the text is clearly something else.
+    const known = south || WORD_SETS.some(([base]) => base === chosenBase);
+    if (!known && bestScore < Math.max(3, words.length * 0.2)) return chosen;
+    if (best === 'sr' && south) return chosen;
+    return fullCode(best, chosen);
+  }
+
+  // The most natural installed voice for a language, or null when none can say it properly.
+  function pickVoice(voices, lang, profile) {
+    const wanted = String(lang).toLowerCase().replace('_', '-');
+    const base = baseOf(lang);
+    const score = (v) => {
+      const name = v.name || '';
+      const id = `${name} ${v.voiceURI || ''}`;
+      let s = 0;
+      if (/natural|neural/i.test(id)) s += 60;
+      else if (/premium/i.test(id)) s += 55;
+      else if (/enhanced|siri/i.test(id)) s += 45;
+      else if (/google/i.test(id)) s += 30;
+      if (ROBOT_VOICES.test(name)) s -= 40;
+      if (String(v.lang).toLowerCase().replace('_', '-') === wanted) s += 20;
+      if (profile.prefer.test(name)) s += 15;
+      return s;
+    };
+    for (const option of [base, ...(CLOSE_LANGUAGES[base] || [])]) {
+      const pool = voices.filter((v) => baseOf(v.lang) === option && !BAD_VOICES.test(v.name || ''));
+      if (pool.length) return pool.reduce((a, b) => (score(b) > score(a) ? b : a));
+    }
+    return null;
+  }
+
+  const SERBIAN_LATIN = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', ђ: 'đ', е: 'e', ж: 'ž', з: 'z', и: 'i', ј: 'j', к: 'k', л: 'l', љ: 'lj', м: 'm', н: 'n', њ: 'nj', о: 'o', п: 'p', р: 'r', с: 's', т: 't', ћ: 'ć', у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'č', џ: 'dž', ш: 'š' };
+  const toLatin = (text) => text.replace(/[\u0400-\u04ff]/g, (c) => {
+    const latin = SERBIAN_LATIN[c.toLowerCase()];
+    if (!latin) return c;
+    return c === c.toLowerCase() ? latin : latin[0].toUpperCase() + latin.slice(1);
+  });
+
+  // Leaves only what a person would say out loud.
+  const speakable = (text) => String(text || '')
+    .replace(/```[\s\S]*?(```|$)/g, '\n')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/^\s*(#{1,6}|[-*+>]|\|)\s+/gm, '')
+    .replace(/^[\s|:-]+$/gm, '')
+    .replace(/[*`~|]|__/g, '')
+    .replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, '')
+    .trim();
+
+  // Browsers cut long speech off, so it goes in short parts.
+  function inParts(text) {
+    const parts = [];
+    for (const sentence of text.split(/(?<=[.!?…。！？])\s+|\n+/)) {
+      let rest = sentence.trim();
+      while (rest.length > 220) {
+        const cut = Math.max(rest.lastIndexOf(', ', 220) + 1, 0) || rest.lastIndexOf(' ', 220);
+        const at = cut > 40 ? cut : 220;
+        parts.push(rest.slice(0, at).trim());
+        rest = rest.slice(at).trim();
+      }
+      if (!/[\p{L}\p{N}]/u.test(rest)) continue;
+      // Short sentences stay together, otherwise there is a pause after each one.
+      const last = parts.length - 1;
+      if (last >= 0 && parts[last].length + rest.length < 200) parts[last] += (/[.!?…:;,。！？]$/.test(parts[last]) ? ' ' : '. ') + rest;
+      else parts.push(rest);
+    }
+    return parts;
+  }
+
+  // Browsers load the voice list late: reading it at once can give an empty list.
+  const loadVoices = () => new Promise((resolve) => {
+    const synth = window.speechSynthesis;
+    const now = synth.getVoices();
+    if (now.length) return resolve(now);
+    const finish = () => { clearTimeout(timer); synth.removeEventListener?.('voiceschanged', finish); resolve(synth.getVoices()); };
+    const timer = setTimeout(finish, 1500);
+    synth.addEventListener?.('voiceschanged', finish);
+  });
+
+  const SAMPLES = {
+    en: (name) => `Hi, I am ${name}. This is how I sound.`,
+    sr: (name) => `Zdravo, ja sam ${name}. Ovako zvučim.`,
+    hr: (name) => `Bok, ja sam ${name}. Ovako zvučim.`,
+    bs: (name) => `Zdravo, ja sam ${name}. Ovako zvučim.`
+  };
+
+  window.olcVoiceTools = { detectLanguage, pickVoice, speakable, inParts, toLatin, voices: OLC_VOICES };
 
   function createVoiceModalHTML() {
     return `
@@ -250,8 +410,13 @@
     const fallbackInput = document.getElementById('olcVoiceTextFallback');
 
     let selectedVoiceId = localStorage.getItem('olc_voice_id') || 'atlas';
-    let selectedLang = localStorage.getItem('olc_voice_lang') || 'en-US';
+    let langChosen = Boolean(localStorage.getItem('olc_voice_lang'));
+    let selectedLang = localStorage.getItem('olc_voice_lang')
+      || OLC_LANGUAGES.find(([code]) => code === navigator.language)?.[0]
+      || OLC_LANGUAGES.find(([code]) => baseOf(code) === baseOf(navigator.language))?.[0]
+      || 'en-US';
     let recognition = null;
+    let speechRun = 0;
 
     function syncVoiceSelection(id) {
       selectedVoiceId = id;
@@ -263,6 +428,7 @@
     langPicker.value = selectedLang;
     langPicker.onchange = () => {
       selectedLang = langPicker.value;
+      langChosen = true;
       localStorage.setItem('olc_voice_lang', selectedLang);
       const label = OLC_LANGUAGES.find((l) => l[0] === selectedLang)?.[1] || selectedLang;
       setOrbState('idle', `Language set to ${label}`);
@@ -275,45 +441,64 @@
       if (label) stateLabel.textContent = label;
     }
 
-    function speakReply(text) {
+    // `lang` fixes the language; without it the reply's own language decides.
+    async function speakReply(text, lang) {
       if (!('speechSynthesis' in window)) return;
-      window.speechSynthesis.cancel();
+      stopSpeaking();
+      const run = speechRun;
+      const clean = speakable(text) || 'The code is ready in the chat.';
+      const replyLang = lang || detectLanguage(clean, selectedLang);
       const profile = OLC_VOICES.find((v) => v.id === selectedVoiceId) || OLC_VOICES[0];
-      const utter = new SpeechSynthesisUtterance(text.replace(/```[\s\S]*?```/g, 'Code ready in chat.'));
-      utter.lang = selectedLang;
+      const voices = await loadVoices();
+      if (run !== speechRun) return;
 
-      const sysVoices = window.speechSynthesis.getVoices();
-      const langPrefix = selectedLang.split('-')[0].toLowerCase();
-      const langVoices = sysVoices.filter((sv) => (sv.lang || '').toLowerCase().startsWith(langPrefix));
-      const pool = langVoices.length ? langVoices : sysVoices;
-      const matched = pool.find((sv) => profile.prefer.test(sv.name)) || pool[OLC_VOICES.indexOf(profile) % Math.max(1, pool.length)];
-
-      if (matched) utter.voice = matched;
-      utter.pitch = profile.pitch;
-      utter.rate = profile.rate;
-      utter.onstart = () => setOrbState('speaking', `Speaking (${profile.name} · ${selectedLang})...`);
-      utter.onend = () => {
-        setOrbState('idle', `${profile.name} ready · Listening...`);
-        const backdrop = document.getElementById('olcVoiceBackdrop');
-        const mic = document.getElementById('olcVoiceMicBtn');
-        if (backdrop?.classList.contains('open') && mic && !mic.disabled && !mic.classList.contains('listening')) {
-          setTimeout(() => {
-            try {
-              if (backdrop.classList.contains('open') && !mic.classList.contains('listening')) mic.click();
-            } catch (_) {}
-          }, 500);
-        }
+      const voice = pickVoice(voices, replyLang, profile);
+      if (voices.length && !voice) {
+        const label = OLC_LANGUAGES.find((l) => l[0] === replyLang)?.[1] || replyLang;
+        setOrbState('idle', `No ${label} voice on this device. Add one in the system speech settings.`);
+        return;
+      }
+      const spoken = baseOf(replyLang) === 'sr' && voice && baseOf(voice.lang) !== 'sr' ? toLatin(clean) : clean;
+      const parts = inParts(spoken);
+      const finish = () => {
+        if (run === speechRun) setOrbState('idle', 'Tap Speak to talk');
       };
-      window.speechSynthesis.speak(utter);
+      if (!parts.length) return finish();
+      parts.forEach((part, i) => {
+        const utter = new SpeechSynthesisUtterance(part);
+        utter.lang = voice?.lang || replyLang;
+        if (voice) utter.voice = voice;
+        utter.rate = profile.rate;
+        if (i === 0) utter.onstart = () => { if (run === speechRun) setOrbState('speaking', `${profile.name} is speaking`); };
+        if (i === parts.length - 1) utter.onend = finish;
+        utter.onerror = finish;
+        window.speechSynthesis.speak(utter);
+      });
+    }
+
+    function stopSpeaking() {
+      speechRun += 1;
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    }
+
+    function speakSample() {
+      const v = OLC_VOICES.find((x) => x.id === selectedVoiceId) || OLC_VOICES[0];
+      const sample = SAMPLES[baseOf(selectedLang)];
+      speakReply((sample || SAMPLES.en)(v.name), sample ? selectedLang : 'en-US');
     }
 
     async function handleSpokenQuery(text) {
       if (!text.trim()) return;
-      const langLabel = OLC_LANGUAGES.find((l) => l[0] === selectedLang)?.[1] || selectedLang;
+      stopSpeaking();
+      // Answer in the language that was spoken, not in the one the picker happens to show.
+      const spokenLang = detectLanguage(text, selectedLang);
+      const spokenLabel = OLC_LANGUAGES.find((l) => l[0] === spokenLang)?.[1] || spokenLang;
+      const langLabel = langChosen || spokenLang !== selectedLang ? spokenLabel : null;
       transcriptEl.textContent = `You: "${text}"`;
-      setOrbState('thinking', `Thinking (${langLabel})...`);
+      setOrbState('thinking', 'Thinking...');
       try {
-        const reply = await onSendVoiceText(text, { langCode: selectedLang, langLabel });
+        const reply = await onSendVoiceText(text, { langCode: spokenLang, langLabel });
+        if (!reply) return setOrbState('idle', 'Added to the queue. The answer will be in the chat.');
         transcriptEl.textContent = reply;
         speakReply(reply);
       } catch (err) {
@@ -323,15 +508,13 @@
 
     picker.onchange = () => {
       syncVoiceSelection(picker.value);
-      const v = OLC_VOICES.find((x) => x.id === picker.value);
-      speakReply(`Hi, I am ${v.name}.`);
+      speakSample();
     };
 
     document.querySelectorAll('.voice-chip').forEach((chip) => {
       chip.onclick = () => {
         syncVoiceSelection(chip.dataset.voiceId);
-        const v = OLC_VOICES.find((x) => x.id === chip.dataset.voiceId);
-        speakReply(`Voice switched to ${v.name}.`);
+        speakSample();
       };
     });
 
@@ -378,7 +561,7 @@
     };
 
     stopBtn.onclick = () => {
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      stopSpeaking();
       if (recognition) recognition.stop();
       setOrbState('idle', 'Audio stopped');
     };
@@ -393,7 +576,7 @@
     });
 
     document.getElementById('olcVoiceCloseBtn').onclick = () => {
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      stopSpeaking();
       if (recognition) recognition.stop();
       modal.classList.add('hidden');
     };
